@@ -206,10 +206,11 @@ export function TimelinePanel(props: PanelProps) {
     })
   }
 
-  // 时间列 5 列、标记 1 列、两处 gap 与左右 padding 共 4 列；剩余宽度给摘要。
+  // 时间列 5 列、标记 1 列、两处 gap 共 2 列；剩余宽度给摘要。
+  // 根容器不加左右 padding，标题与其它卡片左对齐（行内容同样从箭头列开始）。
   const summaryWidth = () => {
     const width = measured()
-    return width > 0 ? Math.max(6, width - 10) : 26
+    return width > 0 ? Math.max(6, width - 8) : 28
   }
 
   let prevLocalCount = 0 // 本地缓存中用户消息数：下降（undo）触发全量重拉
@@ -567,8 +568,6 @@ export function TimelinePanel(props: PanelProps) {
       flexShrink={0}
       alignSelf="stretch"
       width="100%"
-      paddingLeft={1}
-      paddingRight={1}
       onSizeChange={function (this: BoxRenderable) {
         if (this.width > 0 && this.width !== measured()) queueMicrotask(() => setMeasured(this.width))
       }}
