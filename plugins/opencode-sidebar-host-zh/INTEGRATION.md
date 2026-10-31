@@ -35,7 +35,7 @@
 /** @jsxImportSource @opentui/solid */
 import "@opentui/solid/preload"
 import { Plugin } from "@opencode/plugin/tui"
-import { registerSidebarCard } from "opencode-sidebar-host-zh/card"
+import { registerSidebarCard } from "mz-opencode-sidebar-host-zh/card"
 
 export default Plugin.define({
   id: "vendor-example-plugin",

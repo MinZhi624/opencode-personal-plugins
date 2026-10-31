@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto"
 import { applyEdits, modify, parse, parseTree, type Node, type ParseError } from "jsonc-parser"
 import { parseSidebarCards, sameSidebarCards, type SidebarCardSettings } from "./host-settings.ts"
 
-const HOST_PACKAGE = "opencode-sidebar-host-zh"
+const HOST_PACKAGE = "mz-opencode-sidebar-host-zh"
 const HOST_DIRECTORY = fileURLToPath(new URL("../", import.meta.url))
 const queues = new Map<string, Promise<unknown>>()
 
