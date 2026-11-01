@@ -64,6 +64,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ## 更新
 
+从源码生成运行包时，`npm run stage:runtime` 会预编译 TUI 的 TypeScript／TSX，减少每次打开 OpenCode 时的现场编译开销。新窗口从 JS 入口加载，旧 TS／TSX 文件保持原样以兼容旧入口；模型预设、额度查询与侧栏功能不变。
+
 关闭 OpenCode，重新运行安装器，然后重启。配置会自动合并；减少组件或卡片后，bundle 保留文件，但已有配置条目不会自动删除，需手动从 `opencode.jsonc` / `cli.json` 的 `plugins` 数组移除。
 
 ## 卸载
