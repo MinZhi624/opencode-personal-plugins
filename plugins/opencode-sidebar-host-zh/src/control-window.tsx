@@ -83,7 +83,8 @@ import {
 } from "./ui/shortcut-fields.ts"
 import { OptionRow, type OptionLine } from "./ui/option-row.tsx"
 import { PageStrip, Rail, railRoomOf } from "./ui/rail.tsx"
-import type { ControlWindowHost, SaveResult, WindowTheme } from "./ui/types.ts"
+import type { ControlWindowHost, OfficialState, SaveResult, WindowTheme } from "./ui/types.ts"
+import { OFFICIAL_SECTIONS, officialModeTitle } from "./official.ts"
 
 /** keymap 分组名（键盘帮助里显示）。 */
 const KEYS = "侧栏卡片窗口"
@@ -108,7 +109,7 @@ export interface ControlWindow {
 
 type Zone = "rail" | "body"
 /** 页面种类：卡片（排列显隐）、布局、颜色、快捷入口，以及各 provider 的卡片设置页。 */
-type PageKind = "arrangement" | "layout" | "colors" | "shortcuts" | "control"
+type PageKind = "arrangement" | "official" | "layout" | "colors" | "shortcuts" | "control"
 
 interface ControlPage {
   readonly id: string
@@ -149,6 +150,10 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   /** 快捷入口草稿：一份 SidebarShortcuts（undefined 类别＝缺省显示），无实时预览，保存后生效。 */
   const [shortcuts, setShortcuts] = createSignal<SidebarShortcuts>({})
   const [shortcutsDirty, setShortcutsDirty] = createSignal(false)
+  /** 官方页：draft 只保存目标模式；实际显示始终跟随 cli.json 指令。 */
+  const [officialBaseline, setOfficialBaseline] = createSignal<OfficialState>()
+  const [officialDraft, setOfficialDraft] = createSignal<"adapter" | "native">()
+  const [officialDirty, setOfficialDirty] = createSignal(false)
   /** 颜色预设行的光标（整体与每卡覆盖行共用）。 */
   const [colorPreset, setColorPreset] = createSignal(0)
   const [busy, setBusy] = createSignal(false)
@@ -203,6 +208,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   function pages(): ControlPage[] {
     const list: ControlPage[] = [
       { id: "arrangement", kind: "arrangement", title: "卡片" },
+      { id: "official", kind: "official", title: "官方" },
       { id: "layout", kind: "layout", title: "布局" },
       { id: "colors", kind: "colors", title: "颜色" },
       { id: "shortcuts", kind: "shortcuts", title: "快捷入口" },
@@ -237,6 +243,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
 
   function pageDirty(id: string): boolean {
     if (id === "arrangement") return cardsDirty()
+    if (id === "official") return officialDirty()
     // 布局与颜色共用一份草稿、一个脏标记：任一页的未保存修改在另一页同样可见，
     // 避免「颜色页改了、布局页保存时被顺带写盘」却不提示。
     if (id === "layout" || id === "colors") return appearanceDirty()
@@ -299,6 +306,106 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       run: () => void rereadAction(),
       note: () => "外部改动后刷新基线",
     })
+    return lines
+  }
+
+  // ---------------------------------------------------------------- 官方页
+
+  /** 官方页基线：打开／重新读取／保存后从 cli.json 的实际指令重建。 */
+  function syncOfficial(): void {
+    const state = host.officialState()
+    setOfficialBaseline(state)
+    setOfficialDraft(state.mode === "mixed" ? undefined : state.mode)
+    setOfficialDirty(false)
+  }
+
+  function chooseOfficialMode(mode: "adapter" | "native"): void {
+    if (blocked()) return
+    const current = host.officialState()
+    if (mode === "adapter" && current.unavailable.length > 0) {
+      toast("warning", `缺少替代卡：${current.unavailable.join("、")}；请先安装或启用`)
+      return
+    }
+    setOfficialDraft(mode)
+    setOfficialDirty(current.mode === "mixed" || current.mode !== mode)
+  }
+
+  function officialLines(): OptionLine[] {
+    const current = host.officialState()
+    const draft = officialDraft()
+    const file = host.fileState()
+    const lines: OptionLine[] = [
+      {
+        id: "official:status",
+        info: true,
+        value: () => "",
+        title: `当前：${officialModeTitle(current.mode)}（${OFFICIAL_SECTIONS.map((section) => `${section.title} ${current.native[section.key] ? "原生开" : "原生关"}`).join(" / ")}）`,
+        warning: current.mode === "mixed",
+      },
+      {
+        id: "official:adapter",
+        title: "使用宿主替代卡",
+        value: () => (draft === "adapter" ? "● 已选" : current.unavailable.length ? "缺少替代卡" : "选择"),
+        tone: draft === "adapter" ? ("success" as const) : current.unavailable.length ? ("warning" as const) : undefined,
+        run: () => chooseOfficialMode("adapter"),
+        note: () => (current.unavailable.length ? `缺少：${current.unavailable.join("、")}` : "Context / Limit / MCP / Todo 原生关闭，替代卡按宿主顺序显示"),
+      },
+      {
+        id: "official:native",
+        title: "使用 OpenCode 原生",
+        value: () => (draft === "native" ? "● 已选" : "选择"),
+        tone: draft === "native" ? ("success" as const) : undefined,
+        run: () => chooseOfficialMode("native"),
+        note: () => "原生块顺序固定 Context → MCP → Todo，不参与“卡片”页排序",
+      },
+      {
+        id: "official:note",
+        info: true,
+        value: () => "",
+        title: "切换会写入 cli.json 的 plugins 指令并触发插件重载；若侧栏未刷新，请重启 TUI。原生模式没有即时预览。",
+      },
+    ]
+    for (const section of OFFICIAL_SECTIONS) {
+      const replacement = section.replacementCardID
+      const loaded = replacement !== undefined && host.registrations().some((entry) => entry.id === replacement)
+      const visible = replacement !== undefined && loaded && current.native[section.key] === false
+      lines.push({
+        id: `official:${section.key}`,
+        info: true,
+        value: () => "",
+        title: replacement === undefined
+          ? `${section.title}：原生${current.native[section.key] ? "开启" : "关闭"}｜无宿主替代卡（额度卡已覆盖同类信息）`
+          : `${section.title}：原生${current.native[section.key] ? "开启" : "关闭"}｜替代卡${loaded ? "已加载" : "未加载"}｜${visible ? "显示中" : "隐藏"}`,
+        warning: replacement !== undefined && !loaded && current.native[section.key] === false,
+      })
+    }
+    if (current.unavailable.length > 0) {
+      lines.push({
+        id: "official:unavailable",
+        info: true,
+        value: () => "",
+        warning: true,
+        title: `切到宿主替代前需先安装/启用：${current.unavailable.join("、")}。`,
+      })
+    }
+    if (current.missing.length > 0) {
+      lines.push({
+        id: "official:missing",
+        info: true,
+        value: () => "",
+        warning: true,
+        title: `官方缺口：${current.missing.join("、")} 原生已关但替代卡未加载；请安装替代卡或切回 OpenCode 原生。`,
+      })
+    }
+    if (!file.writable) {
+      lines.push({
+        id: "official:readonly",
+        info: true,
+        value: () => "",
+        warning: true,
+        title: `cli.json 当前不可写：${file.reason}`,
+      })
+    }
     return lines
   }
 
@@ -893,6 +1000,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   function bodyLines(): OptionLine[] {
     const current = currentPage()
     if (current.kind === "arrangement") return arrangementLines()
+    if (current.kind === "official") return officialLines()
     if (current.kind === "layout") return layoutLines()
     if (current.kind === "colors") return colorsLines()
     if (current.kind === "shortcuts") return shortcutsLines()
@@ -1064,6 +1172,29 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
         finishCardsSave(result)
         return true
       }
+      if (current.kind === "official") {
+        const mode = officialDraft()
+        if (mode === undefined) {
+          toast("error", "请先选择宿主替代卡或 OpenCode 原生；草稿已保留")
+          return false
+        }
+        const state = officialBaseline()
+        if (state === undefined) {
+          toast("error", "官方块基线不可用，请重新读取；草稿已保留")
+          return false
+        }
+        if (mode === "adapter" && state.unavailable.length > 0) {
+          toast("error", `缺少替代卡：${state.unavailable.join("、")}；草稿已保留`)
+          return false
+        }
+        const result = await host.saveOfficialMode(mode, state.native)
+        if (!result.ok) {
+          toast("error", `${result.message ?? "保存失败"}；草稿已保留`)
+          return false
+        }
+        finishOfficialSave(result, mode)
+        return true
+      }
       if (current.kind === "layout" || current.kind === "colors") {
         const result = await host.saveAppearance(appearance(), baseline())
         if (!result.ok) {
@@ -1114,10 +1245,27 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     toast("success", "已保存到 cli.json")
   }
 
+  /** 官方块保存后：基线跟随写后确认的 state；原生块可能需要重载才出现。 */
+  function finishOfficialSave(result: SaveResult, mode: "adapter" | "native"): void {
+    const current = host.officialState()
+    setOfficialBaseline({ ...current, native: result.official ?? current.native })
+    setOfficialDraft(mode)
+    setOfficialDirty(false)
+    toast("success", mode === "native"
+      ? "已切换为 OpenCode 原生；若侧栏未刷新，请重启 TUI"
+      : "已切换为宿主替代卡；若侧栏未刷新，请重启 TUI")
+  }
+
   function discardPage(id: string): void {
     if (id === "arrangement") {
       host.previewArrangement(undefined)
       setCardsDirty(false)
+      return
+    }
+    if (id === "official") {
+      const state = host.officialState()
+      setOfficialDraft(state.mode === "mixed" ? undefined : state.mode)
+      setOfficialDirty(false)
       return
     }
     if (id === "layout" || id === "colors") {
@@ -1202,6 +1350,8 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     setCardsDirty(false)
     setAppearanceDirty(false)
     setShortcutsDirty(false)
+    setOfficialDraft(undefined)
+    setOfficialDirty(false)
     setOpened(false)
     if (focusBefore && !focusBefore.isDestroyed) focusBefore.focus()
     focusBefore = null
@@ -1250,6 +1400,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     host.setAppearanceDraft(undefined)
     setShortcuts(shortcutsOf(raw) ?? {})
     setShortcutsDirty(false)
+    syncOfficial()
   }
 
   /** 动作行（如额度原生设置）：先解决 dirty 并关闭本窗口，避免两个编辑器叠加。 */
@@ -1331,6 +1482,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       host.setAppearanceDraft(undefined)
       setShortcuts(shortcutsOf(raw) ?? {})
       setShortcutsDirty(false)
+      syncOfficial()
       for (const controls of providers()) void readProvider(controls.id)
     } finally {
       setOpening(false)
@@ -1364,13 +1516,15 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
         ? "↑↓ 页面 · enter 内容 · esc 关闭"
         : kind === "arrangement"
           ? "←→ 排序 · space 显隐 · s 保存 · tab 返回 · esc 返回"
-          : kind === "layout"
-            ? "←→ 切换 · enter 使用 · s 保存 · tab 返回 · esc 返回"
-            : kind === "colors"
-              ? "← 跟随 · → 输入 · s 保存 · tab 返回 · esc 返回"
-              : kind === "shortcuts"
-                ? "←→ 开关 · s 保存 · tab 返回 · esc 返回"
-                : "←→ 切换 · enter 输入 · s 保存 · tab 返回 · esc 返回"
+          : kind === "official"
+            ? "space 选择来源 · s 保存 · tab 返回 · esc 返回"
+            : kind === "layout"
+              ? "←→ 切换 · enter 使用 · s 保存 · tab 返回 · esc 返回"
+              : kind === "colors"
+                ? "← 跟随 · → 输入 · s 保存 · tab 返回 · esc 返回"
+                : kind === "shortcuts"
+                  ? "←→ 开关 · s 保存 · tab 返回 · esc 返回"
+                  : "←→ 切换 · enter 输入 · s 保存 · tab 返回 · esc 返回"
     const file = host.fileState()
     const suffix = pageDirty(currentPage().id)
       ? "未保存"
@@ -1388,6 +1542,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       const extra = unloaded > 0 ? `，${unloaded} 张未加载` : ""
       return `${current.title} · 共 ${settings.order.length} 张，隐藏 ${settings.hidden.length} 张${extra}`
     }
+    if (current.kind === "official") return `${current.title} · 宿主替代卡 / OpenCode 原生`
     if (current.kind === "layout") return `${current.title} · 整体与每卡覆盖`
     if (current.kind === "colors") return `${current.title} · 整体与每卡覆盖`
     if (current.kind === "shortcuts") return `${current.title} · 三类入口`

@@ -17,6 +17,17 @@ export const SIDEBAR_CARDS = [
     plugin: "opencode-session-overview-zh",
     dependsOn: ["opencode-enhanced-sidebar-zh"],
     cliEntry: `    "./opencode-zh-bundle/plugins/opencode-session-overview-zh"`,
+    nativeDisable: ["opencode.sidebar.context"],
+  },
+  {
+    id: "official",
+    title: "官方 MCP / 待办替代",
+    summary: "把官方 MCP 与 Todo 接入宿主排序；需与上下文概览一起使用",
+    plugin: "opencode-official-sidebar-zh",
+    cardIDs: ["official.mcp", "official.todo"],
+    dependsOn: [],
+    cliEntry: `    "./opencode-zh-bundle/plugins/opencode-official-sidebar-zh"`,
+    nativeDisable: ["opencode.sidebar.limit", "opencode.sidebar.mcp", "opencode.sidebar.todo"],
   },
   {
     id: "timeline",
@@ -81,6 +92,7 @@ const PLUGIN_ORDER = [
   "opencode-sidebar-host-zh",
   "opencode-quota-card-zh",
   "opencode-session-overview-zh",
+  "opencode-official-sidebar-zh",
   "opencode-user-timeline-zh",
   "opencode-subagent-card-zh",
   "opencode-skill-panel",
@@ -90,7 +102,7 @@ const PLUGIN_ORDER = [
 ]
 
 // cli.json 的卡片条目顺序沿用参考样例，与 sidebarCards.order 解耦。
-const SIDEBAR_CLI_ENTRY_ORDER = ["quota", "sessionOverview", "timeline", "subagents", "skill"]
+const SIDEBAR_CLI_ENTRY_ORDER = ["quota", "sessionOverview", "official", "timeline", "subagents", "skill"]
 
 // 配置生成顺序固定，保证全选组合与参考样例逐字节一致。
 const OPENCODE_ENTRY_ORDER = ["sidebar", "alone", "workshop"]
@@ -136,7 +148,7 @@ export const GROUPS = [
   {
     id: "sidebar",
     title: "侧栏（可细选卡片）",
-    summary: "展开后勾选五张卡片；勾选任一张会自动带上宿主、额度后台与共享会话统计",
+    summary: "展开后勾选六组卡片；勾选任一组会自动带上宿主、额度后台与共享会话统计",
     requiresPython: false,
     // 固定最低 OpenCode 版本：侧栏的额度后台（v6 RPC）与会话统计的 sessionUsage 读法
     // 从 2.0.26 起可用，本地核对到 2.0.28。声明的是“最低可用版本”，
@@ -172,7 +184,9 @@ export function cardById(id) {
 }
 
 function renderHostEntry(cardIds) {
-  const order = SIDEBAR_CARDS.filter((card) => cardIds.includes(card.id)).map((card) => `"${card.id}"`)
+  const order = SIDEBAR_CARDS.filter((card) => cardIds.includes(card.id))
+    .flatMap((card) => card.cardIDs ?? [card.id])
+    .map((id) => `"${id}"`)
   return `    {
       "package": "./opencode-zh-bundle/plugins/opencode-sidebar-host-zh",
       "options": {
@@ -225,6 +239,11 @@ export function resolveSelection({ groups, cards = [] }) {
 
   const cliEntries = []
   if (groupSet.has("sidebar")) {
+    // 原生卡片的禁用指令必须排在插件条目之前，供宿主 /sidebar-cards 官方页切换原生/替代模式。
+    for (const id of selectedCards) {
+      const card = cardById(id)
+      for (const directive of card.nativeDisable ?? []) cliEntries.push(`    "-${directive}"`)
+    }
     for (const plugin of ["opencode-quota-zh", "opencode-session-data"]) {
       if (plugins.has(plugin)) cliEntries.push(DEPENDENCY_ENTRIES[plugin].cli)
     }

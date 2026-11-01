@@ -11,6 +11,20 @@ import type { RGBA } from "@opentui/core"
 import type { SidebarAppearance, SidebarShortcuts } from "../presentation.ts"
 import type { RegisteredCard } from "../seam.ts"
 import type { SidebarCardSettings } from "../host-settings.ts"
+import type { OfficialMode, OfficialNativeState } from "../official.ts"
+
+/** 官方块来源面板读到的当前状态；由 cli.json 的 plugins 指令推导。 */
+export interface OfficialState {
+  readonly mode: OfficialMode
+  readonly native: OfficialNativeState
+  /** 原生已关但替代卡未加载的卡片 ID。 */
+  readonly missing: readonly string[]
+  /** 切到替代模式所需的、当前未加载的替代卡 ID。 */
+  readonly unavailable: readonly string[]
+  readonly readable: boolean
+  readonly writable: boolean
+  readonly reason: string
+}
 
 /** 主题色令牌：OpenCode 把自己的颜色值交给渲染器，宿主只透传、不解析。 */
 export type ThemeColor = string | RGBA
@@ -50,6 +64,8 @@ export interface SaveResult {
   readonly message?: string
   /** 保存成功后的新原始基线（写后确认读到的文件值）。 */
   readonly baseline?: SidebarCardSettings
+  /** 官方块切换成功后写后确认的原生状态。 */
+  readonly official?: OfficialNativeState
 }
 
 export interface ControlWindowHost {
@@ -77,4 +93,8 @@ export interface ControlWindowHost {
   labelFor(id: string): string
   registrations(): readonly RegisteredCard[]
   fileState(): ControlFileState
+  /** 当前官方块来源（从 cli.json 的 plugins 指令推导）。 */
+  officialState(): OfficialState
+  /** 批量切换官方块来源；只写 plugins 指令，不动 sidebarCards。 */
+  saveOfficialMode(mode: Exclude<OfficialMode, "mixed">, baseline: OfficialNativeState): Promise<SaveResult>
 }
