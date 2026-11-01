@@ -14,6 +14,12 @@
 - 成本和 models.dev 定价逻辑源自 `@slkiser/opencode-quota`。
 - 相关许可证位于 `plugins/opencode-enhanced-sidebar-zh/LICENSES/`。
 
+## opencode-official-sidebar-zh
+
+- 待办解析逻辑（`parseTodos` / `todoMarker` / `sessionTodos`）改写自 OpenCode TUI v2 的 `packages/tui/src/util/todo.ts`。
+- 上游使用 MIT 许可证；许可证文本随逻辑保留在 `plugins/opencode-official-sidebar-zh/src/todo.ts` 文件头。
+- 本包只移植上述小工具，并把上游私有类型替换为本地结构化类型；MCP／待办卡片接入本套侧栏宿主。
+
 ## opencode-user-timeline-zh
 
 - 基于 `opencode-user-timeline` 0.2.3（commit `f1364dd`）移植，接入本套侧栏宿主。

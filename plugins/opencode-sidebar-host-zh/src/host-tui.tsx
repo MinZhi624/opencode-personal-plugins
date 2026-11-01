@@ -9,8 +9,17 @@ import { createOrAdoptSeam } from "./seam-registry.ts"
 import { createCliCardConfig, cliConfigError, inlineCliConfigActive, type CliCardConfigStatus } from "./cli-config.ts"
 import { createControlWindow } from "./control-window.tsx"
 import { appearanceOf } from "./ui/appearance.ts"
-import type { ControlFileState, ControlWindowHost, SaveResult } from "./ui/types.ts"
+import type { ControlFileState, ControlWindowHost, OfficialState, SaveResult } from "./ui/types.ts"
 import { createSidebarAppearancePublisher, createSidebarShortcutsPublisher, shortcutVisible, useSidebarShortcuts, type SidebarAppearance, type SidebarShortcuts } from "./presentation.ts"
+import {
+  OFFICIAL_SECTIONS,
+  missingReplacements,
+  nativeOn,
+  officialModeOf,
+  officialModeTitle,
+  replacementVisible,
+  type OfficialNativeState,
+} from "./official.ts"
 import {
   HOST_SETTINGS_KEY,
   LEGACY_SIDEBAR_CARD_LABELS,
@@ -111,9 +120,14 @@ export default Plugin.define({
     function displayRecords(): RegisteredCard[] {
       const byID = new Map(registrations().map((record) => [record.id, record]))
       const current = effectiveSettings()
+      // 官方块状态来自 cli.json 的 plugins 指令；读不到时按“原生开启”处理，
+      // 只隐藏替代卡，避免原生与替代同时出现。
+      const native = fileStatus()?.official.native
       return current.order.flatMap((id) => {
         const entry = byID.get(id)
-        return entry && !current.hidden.includes(id) ? [entry] : []
+        if (!entry || current.hidden.includes(id)) return []
+        if (replacementVisible(id, native) === false) return []
+        return [entry]
       })
     }
 
@@ -245,6 +259,35 @@ export default Plugin.define({
       }
     }
 
+    /**
+     * 官方块来源切换：只向 plugins 末尾追加必要指令，不重写 sidebarCards。
+     * 原生插件由 TUI 的配置重载机制启停；本窗口只负责写文件与更新状态。
+     */
+    async function saveOfficialMode(mode: "adapter" | "native", baseline: OfficialNativeState): Promise<SaveResult> {
+      if (disposed) return { ok: false, message: "宿主已卸载" }
+      if (inlineCliConfigActive()) {
+        return { ok: false, message: "OPENCODE_CLI_CONFIG_CONTENT 已设置；文件写入已只读降级，请先移除环境变量覆盖" }
+      }
+      activeWrites++
+      try {
+        const outcome = await config.saveOfficialMode(mode, baseline)
+        applyWriteStatus(outcome.status)
+        setLastError("")
+        if (outcome.saved) writes++
+        return {
+          ok: true,
+          baseline: outcome.status.settings as SidebarCardSettings,
+          official: outcome.status.official.native,
+        }
+      } catch (error) {
+        failures++
+        setLastError(cliConfigError(error))
+        return { ok: false, message: cliConfigError(error) }
+      } finally {
+        activeWrites--
+      }
+    }
+
     /** 重新读取 cli.json 并应用；随后由调用方重建基线（预览一并回到已保存状态）。 */
     async function refreshFromDisk(): Promise<void> {
       await refreshStatus(true)
@@ -321,9 +364,29 @@ export default Plugin.define({
       finally { activeWrites-- }
     }
 
+    function officialState(): OfficialState {
+      const status = fileStatus()
+      const native = status?.official.native ?? nativeOn()
+      const loaded = registrations().map((entry) => entry.id)
+      return {
+        mode: officialModeOf(native),
+        native,
+        missing: missingReplacements(native, loaded).map((section) => section.replacementCardID!),
+        unavailable: OFFICIAL_SECTIONS.flatMap((section) =>
+          section.replacementCardID !== undefined && !loaded.includes(section.replacementCardID)
+            ? [section.replacementCardID]
+            : [],
+        ),
+        readable: status?.official.readable ?? false,
+        writable: status?.writable ?? false,
+        reason: status?.reason ?? "尚未检查",
+      }
+    }
+
     function statusText(): string {
       const status = fileStatus()
       const current = effectiveSettings()
+      const official = officialState()
       const different = status?.readable && !inlineCliConfigActive() && !sameSidebarCards(settings(), status.settings)
       return [
         `宿主 ${OWNER}｜seam v${SEAM_VERSION}｜${handle.adopted ? "已接管注册表" : "新建注册表"}`,
@@ -332,6 +395,16 @@ export default Plugin.define({
         `写入：${status?.writable ? "可写" : "只读／待检查"}｜${status?.reason ?? "尚未检查"}`,
         different ? "磁盘设置与当前展示不同，请重启 TUI，或打开 /sidebar-cards 重新读取。" : "菜单确认保存后本窗口立即应用；其他窗口未同步时重启 TUI。",
         preview() ? "排列预览中：/sidebar-cards 窗口有未保存的排序／显隐草稿（仅本进程生效，未写文件）。" : "无未保存预览。",
+        `官方块：${officialModeTitle(official.mode)}｜${OFFICIAL_SECTIONS.map((section) => `${section.title}=${official.native[section.key] ? "原生开" : "原生关"}`).join(" ")}`,
+        `官方替代：${OFFICIAL_SECTIONS.map((section) => {
+          const replacement = section.replacementCardID
+          if (replacement === undefined) return `${section.title}=无替代`
+          const loaded = findRecord(replacement) !== undefined
+          const visible = replacementVisible(replacement, official.native) === true
+          return `${section.title}=${!loaded ? "未加载" : visible ? "显示" : "隐藏"}`
+        }).join(" ")}`,
+        official.missing.length ? `官方缺口：${official.missing.join("、")}（原生已关但替代卡未加载）` : "官方缺口：无",
+        `替代模式前置：${official.unavailable.length ? `缺少 ${official.unavailable.join("、")}` : "替代卡齐全"}`,
         `已注册：${registrations().map((entry) => `${entry.id}#${entry.generation}`).join(" ") || "（无）"}`,
         `实际顺序：${current.order.map((id) => `${labelFor(id)}${current.hidden.includes(id) ? "（隐藏）" : ""}${findRecord(id) ? "" : "（未加载）"}`).join(" → ") || "（空）"}`,
         `写入成功 ${writes}｜失败 ${failures}｜进行中 ${activeWrites}`,
@@ -371,6 +444,8 @@ export default Plugin.define({
       runImport: importSettings,
       labelFor,
       registrations,
+      officialState,
+      saveOfficialMode,
       fileState: (): ControlFileState => ({
         writable: fileStatus()?.writable ?? false,
         reason: fileStatus()?.reason ?? "尚未检查",

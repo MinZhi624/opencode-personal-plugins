@@ -33,6 +33,15 @@
 
 `/sidebar-cards` 按页维护草稿：编辑即时预览，显式保存才写入；有未保存修改时关闭或切页会询问。直接命令与窗口草稿是两套语义。
 
+## 官方块来源
+
+`/sidebar-cards` 的“官方”页控制 Context / Limit / MCP / Todo 四类官方侧栏块：
+
+- **宿主替代卡**：向 `cli.json` 的 `plugins` 追加 `-opencode.sidebar.*`，原生块关闭；宿主里的 `sessionOverview`、`official.mcp`、`official.todo` 按“卡片”页顺序显示。
+- **OpenCode 原生**：向 `plugins` 追加裸 ID，重新启用原生块；替代卡由宿主按原生状态自动隐藏，不改用户的 `hidden` 偏好。
+
+官方块状态以 `cli.json` 指令为唯一真相，不另存模式字段。切换只追加必要指令，保留注释与其他插件；写入后由 TUI 重载插件，若侧栏未刷新请重启 TUI。原生块顺序固定为 Context → Limit → MCP → Todo，不参与“卡片”页排序；原生模式没有即时预览。`OPENCODE_CLI_CONFIG_CONTENT` 覆盖文件时切换只读。
+
 ## 进度条形状
 
 可选 `blocks`、`shades`、`line`、`squares`、`dots`、`none`。优先级：单卡覆盖 > 整体形状 > 卡片自身设置。只影响本套侧栏，不改变百分比含义。

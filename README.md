@@ -7,7 +7,7 @@
 | 组 | 插件 | 用途 |
 | --- | --- | --- |
 | `workshop` | `mz-opencode-matt-workshop` | Drafter / Tinker / Foreman、四个 Worker、Workflow Skill、模型预设与网页编排台 |
-| `sidebar` | 侧栏宿主、共享统计、额度后台与五张卡片 | 侧栏排列、显隐与额度／用量展示 |
+| `sidebar` | 侧栏宿主、共享统计、额度后台与六组卡片 | 侧栏排列、显隐与额度／用量展示 |
 | `alone` | `mz-gpt-reset-credits` | ChatGPT 重置卡查询与兑换 |
 
 侧栏包含：
@@ -19,6 +19,7 @@
 | `mz-opencode-quota-zh` | 额度后台与 `/quota` 窗口 |
 | `mz-opencode-quota-card-zh` | 额度卡片 |
 | `mz-opencode-session-overview-zh` | 上下文／会话概览卡片 |
+| `mz-opencode-official-sidebar-zh` | 官方 MCP／待办替代卡片（官方页可切回原生） |
 | `mz-opencode-subagent-card-zh` | 子代理卡片 |
 | `mz-opencode-skill-panel` | 技能卡片 |
 | `mz-opencode-user-timeline-zh` | 用户节点卡片 |
@@ -45,7 +46,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\install.ps1                   # 或 --all / --only workshop,sidebar
 ```
 
-侧栏组用同一列表勾选卡片：勾选任意卡片会自动带上宿主、额度后台与共享统计；`--cards none` 只装侧栏基础，省略时默认全部卡片。非交互环境请显式使用 `--all`、`--only` 或 `--without`。
+侧栏组用同一列表勾选卡片：勾选任意卡片会自动带上宿主、额度后台与共享统计；`--cards none` 只装侧栏基础，省略时默认全部卡片。`--cards official` 安装官方 MCP／待办替代组，并在 `cli.json` 写入对应原生卡片禁用指令；之后可在 `/sidebar-cards` 官方页切回原生。非交互环境请显式使用 `--all`、`--only` 或 `--without`。
 
 安装器只补缺失的配置条目与键，保留已有设置和注释，写前备份为 `.bak.<时间戳>`。升级自旧聚合侧栏时，需要手动删除 `cli.json` 中的旧聚合入口，不能与新宿主、卡片同时加载。
 
@@ -54,7 +55,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 | 命令 | 用途 |
 | --- | --- |
 | `/quota` | 额度与用量窗口 |
-| `/sidebar-cards` | 卡片排列、显隐与显示设置 |
+| `/sidebar-cards` | 卡片排列、显隐、显示设置与官方块来源切换 |
 | `/preset` | 打开预设页 |
 | `/apply-preset <名字>` | 直接应用命名预设 |
 | `/web-preset` | 打开模型分配网页编排台 |

@@ -25,6 +25,7 @@ await Promise.all([
   copy("plugins/opencode-session-data"),
   copy("plugins/opencode-sidebar-host-zh"),
   copy("plugins/opencode-session-overview-zh"),
+  copy("plugins/opencode-official-sidebar-zh"),
   copy("plugins/opencode-user-timeline-zh"),
   copy("plugins/opencode-subagent-card-zh"),
   copy("plugins/opencode-quota-card-zh"),
@@ -83,6 +84,12 @@ required.push(
   "plugins/opencode-session-overview-zh/src/card-controls.ts",
   "plugins/opencode-subagent-card-zh/src/card-controls.ts",
   "plugins/opencode-skill-panel/src/card-controls.ts",
+  "plugins/opencode-official-sidebar-zh/package.json",
+  "plugins/opencode-official-sidebar-zh/tui.ts",
+  "plugins/opencode-official-sidebar-zh/src/tui.tsx",
+  "plugins/opencode-official-sidebar-zh/src/mcp-card.tsx",
+  "plugins/opencode-official-sidebar-zh/src/todo-card.tsx",
+  "plugins/opencode-official-sidebar-zh/src/todo.ts",
 )
 for (const path of required) if (!staged.includes(path)) forbidden.push(`missing required runtime file: ${path}`)
 if (forbidden.length) throw new Error(`Runtime distribution isolation failed:\n${forbidden.join("\n")}`)
