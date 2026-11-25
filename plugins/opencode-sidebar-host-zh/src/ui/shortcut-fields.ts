@@ -26,7 +26,7 @@ export const SHORTCUT_CHANNEL_TITLES: Record<ShortcutChannelKey, string> = {
 
 export const SHORTCUT_CHANNEL_KEYS: readonly ShortcutChannelKey[] = ["slash", "palette"]
 
-/** 「仅主入口」预设：三类两通道全部关闭，只保留 /sidebar-cards 主入口。 */
+/** 「仅主入口」预设：三类两通道全部关闭，只保留 /sidebar_setting 主入口。 */
 export const ONLY_MAIN_ENTRY_PRESET: SidebarShortcuts = {
   subagentDisplay: { slash: false, palette: false },
   subagentRecords: { slash: false, palette: false },

@@ -11,7 +11,7 @@
       "package": "./opencode-zh-bundle/plugins/opencode-sidebar-host-zh",
       "options": {
         "sidebarCards": {
-          "order": ["sessionOverview", "official.mcp", "official.todo", "timeline", "quota", "subagents", "skill"],
+          "order": ["sessionOverview", "official.mcp", "official.todo", "quota", "subagents", "skill"],
           "hidden": []
         }
       }
@@ -19,7 +19,6 @@
     "./opencode-zh-bundle/plugins/opencode-quota-card-zh",
     "./opencode-zh-bundle/plugins/opencode-session-overview-zh",
     "./opencode-zh-bundle/plugins/opencode-official-sidebar-zh",
-    { "package": "./opencode-zh-bundle/plugins/opencode-user-timeline-zh", "options": { "visibleRows": 8, "scroll": true } },
     {
       "package": "./opencode-zh-bundle/plugins/opencode-subagent-card-zh",
       "options": {

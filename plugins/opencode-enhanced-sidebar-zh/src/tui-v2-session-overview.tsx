@@ -155,7 +155,7 @@ export function SessionOverview(props: { context: Context; sessionID: string; ru
     return { filled, empty }
   }
 
-  /** 所选范围（Token 与花费共用）。 */
+  /** 所选范围（Token 与费用共用）。 */
   const scope = () => costs.scopes[display().scope === "session" ? "session" : "tree"]
 
   const tokenValue = () => {
@@ -196,7 +196,7 @@ export function SessionOverview(props: { context: Context; sessionID: string; ru
             <Row label="Token" value={tokenValue().text} unavailable={tokenValue().unavailable} />
           </Show>
           <Show when={display().showCost}>
-            <Row label="花费" value={costValue().text} unavailable={costValue().unavailable} />
+            <Row label="费用" value={costValue().text} unavailable={costValue().unavailable} />
           </Show>
           <Show when={display().showCache}>
             <Show when={cacheHit() !== undefined}>

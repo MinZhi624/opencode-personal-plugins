@@ -9,12 +9,14 @@
 | 卡片通过 `registerSidebarCard` 向宿主注册 | 已实现 |
 | `cli.json` 的插件对象条目将 `options` 传给该插件 | OpenCode V2 官方能力；各参数须由对应插件实现 |
 | 宿主从 `options.sidebarCards` 读取排序／显隐与侧栏进度条形状（`bar`／`bars`） | 已实现，运行验收待使用者完成 |
-| `/sidebar-cards` 安全写回 `cli.json`（逐字段定位，形状缺省即删键） | 已实现，不再写旧排序 storage；运行验收待使用者完成 |
-| `/sidebar-cards` 统一展示控制窗口：按页草稿、即时预览、显式保存／放弃 | 实施中；运行验收待使用者完成 |
+| `/sidebar_setting` 安全写回 `cli.json`（逐字段定位，形状缺省即删键） | 已实现，不再写旧排序 storage；运行验收待使用者完成 |
+| `/sidebar_setting` 统一展示控制窗口：按页草稿、切页保留、整体保存 | 实施中；运行验收待使用者完成 |
 | 卡片通过 `registerCardControls` 提供统一窗口内的展示设置页 | 接合处已实现，运行验收待使用者完成 |
 | 任意插件自动转换、旧 API 通用兼容层 | 不在本次范围 |
 
-2026-10-19 增补：`/sidebar-cards` 升级为统一展示控制窗口——左侧导航、按设置页草稿、编辑时侧栏即时预览、显式保存或放弃；有未保存修改时关闭或切页会询问保存／放弃／继续编辑，不静默保存或丢弃。`/sidebar-host-show|hide|up|down` 等直接命令保持即时保存语义，与窗口草稿相互独立；保存以文件当前内容为基线比较，检测到外部修改明确提示冲突。新增侧栏专属进度条形状 `bar`／`bars`（六形状＋`none`，明确的卡片覆盖优先于整体形状，整体优先于卡片自身设置或默认形状），以及卡片展示设置提供者（Card Controls）。以上运行验收均待使用者完成，静态检查通过不代表交互已验收。
+2026-10-19 增补：`/sidebar_setting` 升级为统一展示控制窗口——左侧导航、按设置页草稿、编辑时侧栏即时预览、显式保存或放弃；切页保留草稿，关闭时统一询问保存／放弃／继续编辑，不静默保存或丢弃。`/sidebar-host-show|hide|up|down` 等直接命令保持即时保存语义，与窗口草稿相互独立；保存以文件当前内容为基线比较，检测到外部修改明确提示冲突。新增侧栏专属进度条形状 `bar`／`bars`（六形状＋`none`，明确的卡片覆盖优先于整体形状，整体优先于卡片自身设置或默认形状），以及卡片展示设置提供者（Card Controls）。以上运行验收均待使用者完成，静态检查通过不代表交互已验收。
+
+2026-11-25 增补：改为整体保存——切页保留草稿，关闭、导入或打开其他编辑器时统一询问保存全部／放弃全部／继续；窗口底部只保留「保存全部／放弃全部／关闭」和「已保存」状态，不再有每页的保存／重置按钮。
 
 宿主跨插件 JSX 接合处是本仓库自有协议（seam v1），目前仅标称在 OpenCode 2.0.18 验证，不是官方跨插件 UI API。升级 OpenCode、Solid/OpenTUI 或变更打包方式均须复验。
 
@@ -82,7 +84,7 @@ export default Plugin.define({
 
 ## 展示设置提供者（Card Controls）
 
-卡片插件可在注册之外提供自己的展示设置提供者，`/sidebar-cards` 统一窗口据此建立对应卡片页。下游从宿主包导入提供者模块（本仓库同级插件用相对路径 `../../opencode-sidebar-host-zh/src/card-controls.ts`），在插件 `setup` 中调用 `registerCardControls(controls)`，并把返回的取消函数放入 cleanup：
+卡片插件可在注册之外提供自己的展示设置提供者，`/sidebar_setting` 统一窗口据此建立对应卡片页。下游从宿主包导入提供者模块（本仓库同级插件用相对路径 `../../opencode-sidebar-host-zh/src/card-controls.ts`），在插件 `setup` 中调用 `registerCardControls(controls)`，并把返回的取消函数放入 cleanup：
 
 ```tsx
 const disposeControls = registerCardControls({
@@ -142,7 +144,7 @@ const disposeControls = registerCardControls({
 3. `hidden` 隐藏卡片而不禁用插件；卸载后保留其配置，重新加载可恢复。`session.sidebar: "hide"` 则是 OpenCode 的整栏开关。
 4. `plugins` 加载顺序不等于宿主内卡片顺序；此配置不重排 OpenCode 原生侧栏或其他插件独立输出的内容。
 5. 文件为权威；菜单写回同一位置，不以旧 storage 覆盖文件。安全写入不可用时只读降级，给出手动修改提示；不静默改写其他插件配置。
-6. 官方支持有效配置编辑重载，但插件 options 的实际重载效果须在安装版验证；未同步时重启 TUI，或打开 `/sidebar-cards` 重新读取。统一窗口显式保存后立即应用，`/sidebar-host-*` 直接命令即时保存。环境变量 `OPENCODE_CLI_CONFIG_CONTENT` 的覆盖优先级更高，设置时保守拒写磁盘。
+6. 官方支持有效配置编辑重载，但插件 options 的实际重载效果须在安装版验证；未同步时重启 TUI，或打开 `/sidebar_setting` 重新读取。统一窗口显式保存后立即应用，`/sidebar-host-*` 直接命令即时保存。环境变量 `OPENCODE_CLI_CONFIG_CONTENT` 的覆盖优先级更高，设置时保守拒写磁盘。
 
 ## 下游验收清单
 

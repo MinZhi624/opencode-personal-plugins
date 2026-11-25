@@ -174,7 +174,7 @@ export default Plugin.define({
     }
 
     /** 文件被其他窗口或 /sidebar-host-* 命令改过时，写入必须让位。 */
-    const FILE_CHANGED = "cli.json 的 sidebarCards 已被其他窗口或命令修改；为避免覆盖外部修改，本次保存已取消。请重新打开 /sidebar-cards 读取最新设置。"
+    const FILE_CHANGED = "cli.json 的 sidebarCards 已被其他窗口或命令修改；为避免覆盖外部修改，本次保存已取消。请重新打开 /sidebar_setting 读取最新设置。"
 
     /**
      * 保存排列草稿：基线用**原始**设置（raw，不含内存补齐的新注册卡片），
@@ -393,8 +393,8 @@ export default Plugin.define({
         `配置来源：${inlineCliConfigActive() ? "CLI options（环境变量覆盖，文件只读）" : configured() ? "cli.json" : "默认（不自动采用旧 storage）"}`,
         `文件：${config.path}`,
         `写入：${status?.writable ? "可写" : "只读／待检查"}｜${status?.reason ?? "尚未检查"}`,
-        different ? "磁盘设置与当前展示不同，请重启 TUI，或打开 /sidebar-cards 重新读取。" : "菜单确认保存后本窗口立即应用；其他窗口未同步时重启 TUI。",
-        preview() ? "排列预览中：/sidebar-cards 窗口有未保存的排序／显隐草稿（仅本进程生效，未写文件）。" : "无未保存预览。",
+        different ? "磁盘设置与当前展示不同，请重启 TUI，或打开 /sidebar_setting 重新读取。" : "菜单确认保存后本窗口立即应用；其他窗口未同步时重启 TUI。",
+        preview() ? "排列预览中：/sidebar_setting 窗口有未保存的排序／显隐草稿（仅本进程生效，未写文件）。" : "无未保存预览。",
         `官方块：${officialModeTitle(official.mode)}｜${OFFICIAL_SECTIONS.map((section) => `${section.title}=${official.native[section.key] ? "原生开" : "原生关"}`).join(" ")}`,
         `官方替代：${OFFICIAL_SECTIONS.map((section) => {
           const replacement = section.replacementCardID
@@ -473,7 +473,7 @@ export default Plugin.define({
         context.keymap.layer(() => ({
           mode: "global",
           commands: [
-            { id: "sidebar-host-zh.cards", title: "侧栏宿主：管理卡片", description: "排列／布局／颜色／快捷入口及各卡展示设置，按页预览与保存", group: "侧栏", palette: true, slash: { name: "sidebar-cards" }, run: () => controlWindow.open() },
+            { id: "sidebar-host-zh.cards", title: "侧栏卡片设置", group: "侧栏", palette: true, slash: { name: "sidebar_setting" }, run: () => controlWindow.open() },
             ...(["show", "hide", "up", "down"] as const).map((action) => ({
               id: `sidebar-host-zh.${action}`,
               title: `侧栏宿主：${{ show: "显示卡片", hide: "隐藏卡片", up: "卡片上移", down: "卡片下移" }[action]}`,

@@ -79,7 +79,7 @@ function parseArgs(argv) {
       opts[norm] = ids
     } else if (norm === "cards" || norm === "card") {
       const value = argv[++i]
-      if (!value) throw new UsageError(`参数 ${arg} 需要卡片列表，例如：${arg} timeline,skill；只装宿主用 ${arg} none`)
+      if (!value) throw new UsageError(`参数 ${arg} 需要卡片列表，例如：${arg} subagents,skill；只装宿主用 ${arg} none`)
       const ids = value.split(/[,，\s]+/).filter(Boolean)
       if (ids.length === 1 && (ids[0].toLowerCase() === "none" || ids[0] === "无")) {
         opts.cards = []
@@ -630,7 +630,11 @@ function copyTree(from, to) {
 function copyStaged(plugins) {
   const staged = join(ROOT, "runtime-stage")
   mkdirSync(BUNDLE_DIR, { recursive: true })
-  for (const name of ["scripts", "config", "docs"]) copyTree(join(staged, name), join(BUNDLE_DIR, name))
+  // 发行包不一定包含每个顶层目录（例如公开文档已不再随包分发）；
+  // 只复制实际 stage 出来的目录，避免源仓库与发行包内容不一致时安装中断。
+  for (const name of ["scripts", "config", "docs"]) {
+    if (existsSync(join(staged, name))) copyTree(join(staged, name), join(BUNDLE_DIR, name))
+  }
   for (const name of ["package.json", "package-lock.json", ".npmrc", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "install.sh", "install.ps1"]) {
     cpSync(join(staged, name), join(BUNDLE_DIR, name), { force: true })
   }
@@ -850,7 +854,7 @@ async function main() {
     }
     if (staleNativeDisable.length) {
       clack.log.warn(`注意：被去掉的卡片可能仍留下原生禁用指令：${staleNativeDisable.map((id) => `-${id}`).join("、")}。`)
-      clack.log.info("这会继续隐藏对应原生卡片；可在 /sidebar-cards 官方页恢复原生，或从 cli.json 的 plugins 数组删除对应的 -opencode.sidebar.* 行。")
+      clack.log.info("这会继续隐藏对应原生卡片；可在 /sidebar_setting 官方页恢复原生，或从 cli.json 的 plugins 数组删除对应的 -opencode.sidebar.* 行。")
     }
     if (groups.includes("sidebar")) {
       clack.log.info("侧栏顺序与显隐以宿主条目的 sidebarCards 为准；安装器只补缺失条目，不重写已有设置。")
@@ -869,7 +873,7 @@ async function main() {
     }
     if (staleNativeDisable.length) {
       console.log(`注意：被去掉的卡片可能仍留下原生禁用指令：${staleNativeDisable.map((id) => `-${id}`).join("、")}。`)
-      console.log("这会继续隐藏对应原生卡片；可在 /sidebar-cards 官方页恢复原生，或从 cli.json 的 plugins 数组删除对应的 -opencode.sidebar.* 行。")
+      console.log("这会继续隐藏对应原生卡片；可在 /sidebar_setting 官方页恢复原生，或从 cli.json 的 plugins 数组删除对应的 -opencode.sidebar.* 行。")
     }
     if (groups.includes("sidebar")) {
       console.log("侧栏顺序与显隐以宿主条目的 sidebarCards 为准；安装器只补缺失条目，不重写已有设置。")

@@ -30,7 +30,7 @@
 
 ```text
 /preset                 预设页：↑↓ 选择、Enter 应用、Esc 返回
-/apply-preset <名字>     直接应用命名预设
+/preset <名字>           直接应用命名预设
 /web-preset             打开本地网页编排台
 ```
 

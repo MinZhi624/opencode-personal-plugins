@@ -11,7 +11,7 @@
   "package": "./opencode-zh-bundle/plugins/opencode-sidebar-host-zh",
   "options": {
     "sidebarCards": {
-      "order": ["sessionOverview", "timeline", "quota", "subagents", "skill"],
+      "order": ["sessionOverview", "quota", "subagents", "skill"],
       "hidden": [],
       "bar": "blocks",
       "bars": { "quota": "line" }
@@ -26,16 +26,16 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `/sidebar-cards` | 统一窗口：排列、显隐、整体进度条样式与单卡覆盖、各卡片设置 |
+| `/sidebar_setting` | 侧栏卡片设置：管理卡片顺序、显隐与外观 |
 | `/sidebar-host-show` `hide` `up` `down` `<卡片ID>` | 直接修改并即时保存 |
 | `/sidebar-host-status` | 查看文件路径、来源、可写状态与实际顺序 |
 | `/sidebar-host-import` | 导入旧宿主的 storage 设置 |
 
-`/sidebar-cards` 按页维护草稿：编辑即时预览，显式保存才写入；有未保存修改时关闭或切页会询问。直接命令与窗口草稿是两套语义。
+`/sidebar_setting` 按页维护草稿，切页不会丢修改；关闭、导入或打开其他编辑器时统一询问「保存全部／放弃全部／继续」。直接命令与窗口草稿是两套语义。
 
 ## 官方块来源
 
-`/sidebar-cards` 的“官方”页控制 Context / Limit / MCP / Todo 四类官方侧栏块：
+`/sidebar_setting` 的“官方”页控制 Context / Limit / MCP / Todo 四类官方侧栏块：
 
 - **宿主替代卡**：向 `cli.json` 的 `plugins` 追加 `-opencode.sidebar.*`，原生块关闭；宿主里的 `sessionOverview`、`official.mcp`、`official.todo` 按“卡片”页顺序显示。
 - **OpenCode 原生**：向 `plugins` 追加裸 ID，重新启用原生块；替代卡由宿主按原生状态自动隐藏，不改用户的 `hidden` 偏好。

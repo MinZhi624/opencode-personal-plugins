@@ -7,7 +7,7 @@
 | 组 | 插件 | 用途 |
 | --- | --- | --- |
 | `workshop` | `mz-opencode-matt-workshop` | Drafter / Tinker / Foreman、四个 Worker、Workflow Skill、模型预设与网页编排台 |
-| `sidebar` | 侧栏宿主、共享统计、额度后台与六组卡片 | 侧栏排列、显隐与额度／用量展示 |
+| `sidebar` | 侧栏宿主、共享统计、额度后台与五组卡片 | 侧栏排列、显隐与额度／用量展示 |
 | `alone` | `mz-gpt-reset-credits` | ChatGPT 重置卡查询与兑换 |
 
 侧栏包含：
@@ -22,7 +22,6 @@
 | `mz-opencode-official-sidebar-zh` | 官方 MCP／待办替代卡片（官方页可切回原生） |
 | `mz-opencode-subagent-card-zh` | 子代理卡片 |
 | `mz-opencode-skill-panel` | 技能卡片 |
-| `mz-opencode-user-timeline-zh` | 用户节点卡片 |
 
 各插件的安装、配置与行为细节见 `plugins/<目录>/README*`。
 
@@ -36,7 +35,7 @@ Linux / macOS / WSL：
 bash install.sh                 # ↑↓ 移动、空格勾选、Enter 确认
 bash install.sh --all           # 全量安装
 bash install.sh --only workshop,sidebar
-bash install.sh --only sidebar --cards timeline,skill
+bash install.sh --only sidebar --cards subagents,skill
 ```
 
 Windows PowerShell：
@@ -46,7 +45,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\install.ps1                   # 或 --all / --only workshop,sidebar
 ```
 
-侧栏组用同一列表勾选卡片：勾选任意卡片会自动带上宿主、额度后台与共享统计；`--cards none` 只装侧栏基础，省略时默认全部卡片。`--cards official` 安装官方 MCP／待办替代组，并在 `cli.json` 写入对应原生卡片禁用指令；之后可在 `/sidebar-cards` 官方页切回原生。非交互环境请显式使用 `--all`、`--only` 或 `--without`。
+侧栏组用同一列表勾选卡片：勾选任意卡片会自动带上宿主、额度后台与共享统计；`--cards none` 只装侧栏基础，省略时默认全部卡片。`--cards official` 安装官方 MCP／待办替代组，并在 `cli.json` 写入对应原生卡片禁用指令；之后可在 `/sidebar_setting` 官方页切回原生。非交互环境请显式使用 `--all`、`--only` 或 `--without`。
 
 安装器只补缺失的配置条目与键，保留已有设置和注释，写前备份为 `.bak.<时间戳>`。升级自旧聚合侧栏时，需要手动删除 `cli.json` 中的旧聚合入口，不能与新宿主、卡片同时加载。
 
@@ -55,10 +54,9 @@ Set-ExecutionPolicy -Scope Process Bypass
 | 命令 | 用途 |
 | --- | --- |
 | `/quota` | 额度与用量窗口 |
-| `/sidebar-cards` | 卡片排列、显隐、显示设置与官方块来源切换 |
-| `/preset` | 打开预设页 |
-| `/apply-preset <名字>` | 直接应用命名预设 |
-| `/web-preset` | 打开模型分配网页编排台 |
+| `/sidebar_setting` | 侧栏卡片设置：管理卡片顺序、显隐与外观 |
+| `/preset` | 模型预设：选择，或带名字直接应用 |
+| `/web-preset` | 网页编辑模型预设 |
 | `/gpt-reset-credits` | 查询重置卡；带“兑换”参数表示确认兑换 |
 
 侧栏直接排序／显隐命令见宿主插件 README。
@@ -68,6 +66,16 @@ Set-ExecutionPolicy -Scope Process Bypass
 从源码生成运行包时，`npm run stage:runtime` 会预编译 TUI 的 TypeScript／TSX，减少每次打开 OpenCode 时的现场编译开销。新窗口从 JS 入口加载，旧 TS／TSX 文件保持原样以兼容旧入口；模型预设、额度查询与侧栏功能不变。
 
 关闭 OpenCode，重新运行安装器，然后重启。配置会自动合并；减少组件或卡片后，bundle 保留文件，但已有配置条目不会自动删除，需手动从 `opencode.jsonc` / `cli.json` 的 `plugins` 数组移除。
+
+### 已删除「用户节点」卡片的旧安装
+
+本版本已移除 `opencode-user-timeline-zh`（官方侧栏已提供同类能力）。从旧版本升级时请手动清理：
+
+1. 在 `cli.json` 的 `plugins` 数组删除 `opencode-user-timeline-zh` 条目。
+2. 在同一个 `cli.json` 的 `sidebarCards.order` 中删除 `"timeline"`。
+3. 删除目录 `~/.config/opencode/opencode-zh-bundle/plugins/opencode-user-timeline-zh/`。
+
+不清理时旧条目会指向已不存在的包，可能导致启动时报插件加载失败。
 
 ## 卸载
 
@@ -93,7 +101,6 @@ Set-ExecutionPolicy -Scope Process Bypass
 | [OpenCode SubAgent Magazine](https://github.com/Hotakus/opencode-subagent-magazine) | 子代理监控与持久化 |
 | [opencode-enhanced-sidebar](https://github.com/nt-cubic/opencode-enhanced-sidebar) | 旧增强侧栏的界面来源 |
 | [opencode-plugins](https://github.com/arandevcode/opencode-plugins) | 额度卡片与 CLI |
-| [opencode-user-timeline](https://github.com/huahai0202/opencode-user-timeline) | 用户节点卡片 |
 | [Matt Pocock Skills](https://github.com/mattpocock/skills) | Workshop 的 Workflow Skill |
 | [models.dev](https://models.dev/) | API 标价目录 |
 

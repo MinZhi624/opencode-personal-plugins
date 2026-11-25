@@ -152,25 +152,18 @@ export default Plugin.define({
       commands: [
         {
           id: "matt.preset.switch",
-          title: "切换模型预设",
+          title: "模型预设",
+          description: "按角色分配模型与 variant，选择后立即生效",
           group: "Matt Workshop",
           palette: true,
-          slash: { name: "preset" },
-          enabled: () => true,
-          run: async () => switchPreset(undefined),
-        },
-        {
-          id: "matt.preset.apply",
-          title: "应用命名模型预设",
-          group: "Matt Workshop",
-          palette: true,
-          slash: { name: "apply-preset", arguments: true },
+          slash: { name: "preset", arguments: true },
           enabled: () => true,
           run: async (input?: string) => switchPreset(input),
         },
         {
           id: "matt.preset.web",
-          title: "打开模型预设网页编辑器",
+          title: "网页编辑预设",
+          description: "拖拽编排各角色的模型链，保存后可应用",
           group: "Matt Workshop",
           palette: true,
           slash: { name: "web-preset" },
@@ -202,7 +195,7 @@ export default Plugin.define({
       },
     })
 
-    // 有侧栏宿主时按宿主卡片注册，这样 /sidebar-cards 可以排序、隐藏；
+    // 有侧栏宿主时按宿主卡片注册，这样 /sidebar_setting 可以排序、隐藏；
     // 没有宿主（或宿主动态加载失败）时退回直接追加 sidebar.content。
     let fallbackSlot: (() => void) | undefined
     let hostCard: { status: () => { state: string }; dispose: () => void } | undefined
@@ -217,7 +210,7 @@ export default Plugin.define({
 
     try {
       // 宿主已在或还没加载都交给它的队列：排队状态不会因宿主接管而翻转，
-      // 所以这里不能再做“超时后直接追加”的兜底，否则会多出一份不受 /sidebar-cards 控制的卡片。
+      // 所以这里不能再做“超时后直接追加”的兜底，否则会多出一份不受 /sidebar_setting 控制的卡片。
       const host = await import("../../opencode-sidebar-host-zh/src/register-card.ts")
       hostCard = host.registerSidebarCard({
         id: "workshopPreset",

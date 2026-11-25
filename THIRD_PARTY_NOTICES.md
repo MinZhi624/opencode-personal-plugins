@@ -20,12 +20,6 @@
 - 上游使用 MIT 许可证；许可证文本随逻辑保留在 `plugins/opencode-official-sidebar-zh/src/todo.ts` 文件头。
 - 本包只移植上述小工具，并把上游私有类型替换为本地结构化类型；MCP／待办卡片接入本套侧栏宿主。
 
-## opencode-user-timeline-zh
-
-- 基于 `opencode-user-timeline` 0.2.3（commit `f1364dd`）移植，接入本套侧栏宿主。
-- 上游使用 MIT 许可证；许可证文本：`plugins/opencode-user-timeline-zh/LICENSE`。
-- 本包修改了侧栏出口、显隐归属、主题配色与卡片控制接入；跳转逻辑保留上游实现。
-
 ## opencode-matt-workshop
 
 - `skills/` 是 Matt Pocock 全部 promoted engineering 与 productivity skills 的适配版本（上游 v1.2.3）。

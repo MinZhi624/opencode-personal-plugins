@@ -1,5 +1,5 @@
 /**
- * 统一设置窗口（/sidebar-cards）与宿主之间的契约类型。
+ * 统一设置窗口（/sidebar_setting）与宿主之间的契约类型。
  *
  * 这里只有类型，不 import context、不做 IO：
  * - 设置形状直接用 `SidebarCardSettings`（host-settings 已含 bar/bars 全字段）；

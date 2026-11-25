@@ -1,8 +1,8 @@
 /** 「指标」页的展示设置注册（统一窗口 provider 页）。
  *
  *  归属：存档 session-overview-zh-v2 归本插件 context，宿主不复制；隐藏卡片时同样可设置。
- *  口径（简）：上下文占用与 Token 是两个量；Token／花费共用一个统计范围；
- *  花费来自 Quota sessionUsage 报告；TPS 只做显隐、行为不变。
+ *  口径（简）：上下文占用与 Token 是两个量；Token／费用共用一个统计范围；
+ *  费用来自 Quota sessionUsage 报告；TPS 只做显隐、行为不变。
  */
 import type { Context } from "@opencode/plugin/tui/context"
 import {
@@ -58,14 +58,14 @@ function fields(): CardControlField[] {
     { key: "open", title: "卡片展开", choices: OPEN_CHOICES },
     toggle("showContext", "上下文占用"),
     toggle("showTokens", "Token"),
-    toggle("showCost", "花费"),
+    toggle("showCost", "费用"),
     toggle("showCache", "缓存命中率"),
     toggle("showTps", "TPS"),
     {
       key: "scope",
       title: "统计范围",
       choices: METRIC_SCOPES.map((scope) => ({ value: scope as string, title: METRIC_SCOPE_TITLES[scope] })),
-      description: "Token 与花费共用，切换即生效。",
+      description: "Token 与费用共用，切换即生效。",
     },
   ]
 }
