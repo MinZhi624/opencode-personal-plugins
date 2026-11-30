@@ -18,17 +18,24 @@ const RAIL_INDENT = 2
 /** 左导航占几列（含右侧竖线与间隙）。 */
 export function railRoomOf(items: readonly StripItem<string>[]): number {
   const labelWidth = Math.max(4, ...items.map((item) => columnsOf(item.label)))
-  return RAIL_INDENT + labelWidth + 1 + 1 + 1
+  return railRoomOfWidth(labelWidth)
 }
 
-/** 竖排页面列表。 */
+/** 给定标签列宽的左导航总宽：标签、右竖线、间隙与右边框。 */
+export function railRoomOfWidth(labelWidth: number): number {
+  return RAIL_INDENT + Math.max(4, labelWidth) + 1 + 1 + 1
+}
+
+/** 竖排页面列表；labelWidth 固定时，切换分组不会让竖线和内容左右跳。 */
 export function Rail(props: {
   items: readonly StripItem<string>[]
   chosen: string
   theme: WindowTheme
+  labelWidth?: number
   pick: (key: string) => void
 }): JSX.Element {
-  const labelWidth = () => Math.max(4, ...props.items.map((item) => columnsOf(item.label)))
+  const labelWidth = () =>
+    props.labelWidth ?? Math.max(4, ...props.items.map((item) => columnsOf(item.label)))
   const width = () => RAIL_INDENT + labelWidth() + 1
   return (
     <box
@@ -77,7 +84,7 @@ export function PageStrip(props: {
     const chosen = item.key === props.chosen
     return (
       <text
-        fg={chosen ? props.theme.text.base : props.theme.text.muted}
+        fg={chosen ? (props.theme.text.action.primary.selected ?? props.theme.text.base) : props.theme.text.muted}
         attributes={chosen ? TextAttributes.BOLD | TextAttributes.UNDERLINE : TextAttributes.NONE}
         wrapMode="none"
         flexShrink={0}

@@ -67,11 +67,11 @@ ${GROUPS.map((g) => `  ${g.id.padEnd(9)} ${g.title} — ${g.summary}`).join("\n"
 ${SIDEBAR_CARDS.map((card) => `  ${card.id.padEnd(15)} ${card.title}`).join("\n")}
 
 说明：除 ssh 依赖 workshop 外，其余组可任意组合；选中 sidebar 后宿主、额度后台
-与共享会话统计一并安装，勾选上下文／子代理再自动补隐藏共享库。普通组件版本检查
-只提示；显式选择 SSH 组要求 OpenCode 2.0.31+，--all／--without 隐式包含时版本
-不足会跳过 SSH 并继续其余组。已有配置会自动合并：只补充缺失的插件
-条目与键，保留你已有的设置和注释；写前备份为 .bak.<时间戳>。减少卡片或组时不会
-自动删除已有配置条目。`)
+与共享会话统计一并安装，勾选上下文／子代理再自动补隐藏共享库；选中上下文概览或
+官方替代会写入对应的原生卡片禁用指令。普通组件版本检查只提示；显式选择 SSH 组
+要求 OpenCode 2.0.31+，--all／--without 隐式包含时版本不足会跳过 SSH 并继续其余组。
+已有配置会自动合并：只补充缺失的插件条目与键，保留你已有的设置和注释；写前备份为
+.bak.<时间戳>。减少卡片或组时不会自动删除已有配置条目。`)
 }
 
 function parseArgs(argv) {
@@ -90,7 +90,7 @@ function parseArgs(argv) {
       opts[norm] = ids
     } else if (norm === "cards" || norm === "card") {
       const value = argv[++i]
-      if (!value) throw new UsageError(`参数 ${arg} 需要卡片列表，例如：${arg} timeline,skill；只装宿主用 ${arg} none`)
+      if (!value) throw new UsageError(`参数 ${arg} 需要卡片列表，例如：${arg} subagents,skill；只装宿主用 ${arg} none`)
       const ids = value.split(/[,，\s]+/).filter(Boolean)
       if (ids.length === 1 && (ids[0].toLowerCase() === "none" || ids[0] === "无")) {
         opts.cards = []
@@ -660,7 +660,11 @@ function copyTree(from, to) {
 function copyStaged(plugins) {
   const staged = join(ROOT, "runtime-stage")
   mkdirSync(BUNDLE_DIR, { recursive: true })
-  for (const name of ["scripts", "config", "docs"]) copyTree(join(staged, name), join(BUNDLE_DIR, name))
+  // 发行包不一定包含每个顶层目录（例如公开文档已不再随包分发）；
+  // 只复制实际 stage 出来的目录，避免源仓库与发行包内容不一致时安装中断。
+  for (const name of ["scripts", "config", "docs"]) {
+    if (existsSync(join(staged, name))) copyTree(join(staged, name), join(BUNDLE_DIR, name))
+  }
   for (const name of ["package.json", "package-lock.json", ".npmrc", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "install.sh", "install.ps1"]) {
     cpSync(join(staged, name), join(BUNDLE_DIR, name), { force: true })
   }
@@ -736,12 +740,19 @@ async function main() {
   const updateMode = sourceFull === bundleFull
 
   if (opts.render) {
-    if (!opts.all && !opts.only && !opts.without) throw new UserError("--render 需要搭配 --all / --only / --without。")
-    let groups = opts.all
-      ? GROUP_IDS
-      : opts.only
-        ? canonical(opts.only)
-        : canonical(GROUP_IDS.filter((id) => !opts.without.includes(id)))
+    if (!opts.all && !opts.only && !opts.without && opts.cards === null) {
+      throw new UserError("--render 需要搭配 --all / --only / --without，或直接用 --cards 指定侧栏卡片。")
+    }
+    let groups
+    if (!opts.all && !opts.only && !opts.without) {
+      groups = canonical(["sidebar"])
+    } else {
+      groups = opts.all
+        ? GROUP_IDS
+        : opts.only
+          ? canonical(opts.only)
+          : canonical(GROUP_IDS.filter((id) => !opts.without.includes(id)))
+    }
     if (opts.cards !== null && !groups.includes("sidebar")) groups = canonical([...groups, "sidebar"])
     if (!groups.length) throw new UserError("至少选择一组。")
     ensureGroupDependencies(groups)
@@ -777,6 +788,9 @@ async function main() {
         : canonical(GROUP_IDS.filter((id) => !opts.without.includes(id)))
     if (opts.cards !== null && !groups.includes("sidebar")) groups = canonical([...groups, "sidebar"])
     cards = opts.cards !== null ? canonicalCards(opts.cards) : groups.includes("sidebar") ? SIDEBAR_CARD_IDS : []
+  } else if (opts.cards !== null && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    groups = canonical(["sidebar"])
+    cards = canonicalCards(opts.cards)
   } else if (!process.stdin.isTTY || !process.stdout.isTTY) {
     throw new UserError("未指定选择且不在交互终端中。请使用 --all 或 --only / --without（可配合 --cards）。")
   } else {
@@ -832,6 +846,9 @@ async function main() {
     : []
   const previousCards = previous?.groups?.includes("sidebar") ? previous.cards ?? SIDEBAR_CARD_IDS : []
   const removedCards = groups.includes("sidebar") ? canonicalCards(previousCards).filter((id) => !cards.includes(id)) : []
+  const staleNativeDisable = removedCards.flatMap(
+    (id) => SIDEBAR_CARDS.find((card) => card.id === id)?.nativeDisable ?? [],
+  )
 
   if (!updateMode) {
     const built = await runStep("构建发行文件", process.execPath, [join(ROOT, "scripts", "stage-runtime.mjs"), "--defer-runtime-check"], ROOT, false)
@@ -897,6 +914,10 @@ async function main() {
       clack.log.warn(`本次去掉了侧栏卡片：${removedCards.join("、")}。已有配置条目不会被自动删除。`)
       clack.log.info("如需彻底移除，请从 opencode.jsonc / cli.json 的 plugins 数组删除对应条目。")
     }
+    if (staleNativeDisable.length) {
+      clack.log.warn(`注意：被去掉的卡片可能仍留下原生禁用指令：${staleNativeDisable.map((id) => `-${id}`).join("、")}。`)
+      clack.log.info("这会继续隐藏对应原生卡片；可在 /sidebar_setting 官方页恢复原生，或从 cli.json 的 plugins 数组删除对应的 -opencode.sidebar.* 行。")
+    }
     if (groups.includes("sidebar")) {
       clack.log.info("侧栏顺序与显隐以宿主条目的 sidebarCards 为准；安装器只补缺失条目，不重写已有设置。")
     }
@@ -911,6 +932,10 @@ async function main() {
     if (removedCards.length) {
       console.log(`本次去掉了侧栏卡片：${removedCards.join("、")}。已有配置条目不会被自动删除；`)
       console.log("如需彻底移除，请从 opencode.jsonc / cli.json 的 plugins 数组删除对应条目。")
+    }
+    if (staleNativeDisable.length) {
+      console.log(`注意：被去掉的卡片可能仍留下原生禁用指令：${staleNativeDisable.map((id) => `-${id}`).join("、")}。`)
+      console.log("这会继续隐藏对应原生卡片；可在 /sidebar_setting 官方页恢复原生，或从 cli.json 的 plugins 数组删除对应的 -opencode.sidebar.* 行。")
     }
     if (groups.includes("sidebar")) {
       console.log("侧栏顺序与显隐以宿主条目的 sidebarCards 为准；安装器只补缺失条目，不重写已有设置。")

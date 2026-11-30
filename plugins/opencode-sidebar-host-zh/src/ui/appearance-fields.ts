@@ -3,12 +3,11 @@
  * 交互（对话框、预览、脏标记）留在 control-window。
  *
  * 与 ui/appearance.ts 的分工：那边管 bar/bars 形状与从文件提取校验，
- * 这边管宽度、布局数值、角色色与预设，并统一「未设置即删除」的补丁写法。
+ * 这边管宽度、布局数值与角色色，并统一「未设置即删除」的补丁写法。
  * 布局数值范围取自 host-settings 的 SIDEBAR_LAYOUT_LIMITS：界面与文件校验同一份数。
  */
 import { SIDEBAR_LAYOUT_LIMITS, type SidebarLayoutNumberField } from "../host-settings.ts"
 import {
-  SIDEBAR_COLOR_ROLES,
   type SidebarBarWidth,
   type SidebarColorRole,
   type SidebarColors,
@@ -18,7 +17,7 @@ import {
 /** 进度条宽度可选项（整体行）：填满或固定列数。 */
 export const BAR_WIDTH_VALUES: readonly SidebarBarWidth[] = ["fill", 4, 6, 8, 10, 12, 16, 20]
 
-/** 进度条宽度可选项（覆盖行）：多一个「继承」（删除覆盖）。 */
+/** 进度条宽度可选项（单卡行）：多一个「跟随整体」（删除覆盖）。 */
 export const BAR_WIDTH_CHOICES: readonly (SidebarBarWidth | undefined)[] = [undefined, ...BAR_WIDTH_VALUES]
 
 export function widthTitle(width: SidebarBarWidth | undefined, unset: string): string {
@@ -72,13 +71,6 @@ export function layoutNumberTitle(value: number | undefined, unset: string, unit
   return value === undefined ? unset : `${value} ${unit}`
 }
 
-/** Quota 风格预设：只写草稿；颜色清空（跟随主题）。 */
-export const QUOTA_STYLE_PRESET: { bar: "line"; barWidth: "fill"; layout: SidebarLayout } = {
-  bar: "line",
-  barWidth: "fill",
-  layout: { gap: 1, lineGap: 0, indent: 0, labelWidth: 12, divider: true },
-}
-
 /** 六角色的中文名。 */
 export const COLOR_ROLE_TITLES: Record<SidebarColorRole, string> = {
   title: "标题",
@@ -92,30 +84,8 @@ export const COLOR_ROLE_TITLES: Record<SidebarColorRole, string> = {
 /** 整体行「没有覆盖」的显示词。 */
 export const FOLLOW_THEME_TITLE = "跟随主题"
 
-export interface ColorPreset {
-  readonly title: string
-  readonly colors: SidebarColors
-}
-
-/** 三套角色色预设：浅色（深字浅底）、深色（浅字深底）、高对比（纯黑纯白＋亮黄告警）。 */
-export const COLOR_PRESETS: readonly ColorPreset[] = [
-  { title: "浅色", colors: { title: "#262626", body: "#404040", muted: "#757575", divider: "#d4d4d4", bar: "#1d4ed8", warn: "#b45309" } },
-  { title: "深色", colors: { title: "#ececec", body: "#c8c8c8", muted: "#8f8f8f", divider: "#3d3d3d", bar: "#4cc38a", warn: "#f4bf4f" } },
-  { title: "高对比", colors: { title: "#000000", body: "#000000", muted: "#333333", divider: "#000000", bar: "#ffffff", warn: "#ffff00" } },
-]
-
 export function colorTitle(value: string | undefined, unset: string): string {
   return value === undefined ? unset : value
-}
-
-/** 两份角色色在持久化意义上是否相同（缺键与缺省等价）。 */
-export function sameRoleColors(a: SidebarColors | undefined, b: SidebarColors | undefined): boolean {
-  return SIDEBAR_COLOR_ROLES.every((role) => (a?.[role] ?? undefined) === (b?.[role] ?? undefined))
-}
-
-/** 整套角色色与哪套预设一致；没有匹配（自定义）返回 -1。 */
-export function colorPresetIndexOf(colors: SidebarColors | undefined): number {
-  return COLOR_PRESETS.findIndex((preset) => sameRoleColors(preset.colors, colors))
 }
 
 /**

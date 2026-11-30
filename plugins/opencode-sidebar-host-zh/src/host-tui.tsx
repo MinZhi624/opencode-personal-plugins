@@ -9,8 +9,16 @@ import { createOrAdoptSeam } from "./seam-registry.ts"
 import { createCliCardConfig, cliConfigError, inlineCliConfigActive, type CliCardConfigStatus } from "./cli-config.ts"
 import { createControlWindow } from "./control-window.tsx"
 import { appearanceOf } from "./ui/appearance.ts"
-import type { ControlFileState, ControlWindowHost, SaveResult } from "./ui/types.ts"
+import type { ControlWindowHost, OfficialState, SaveResult } from "./ui/types.ts"
 import { createSidebarAppearancePublisher, createSidebarShortcutsPublisher, shortcutVisible, useSidebarShortcuts, type SidebarAppearance, type SidebarShortcuts } from "./presentation.ts"
+import {
+  OFFICIAL_SECTIONS,
+  missingReplacements,
+  nativeOn,
+  officialModeOf,
+  officialModeTitle,
+  replacementVisible,
+} from "./official.ts"
 import {
   HOST_SETTINGS_KEY,
   LEGACY_SIDEBAR_CARD_LABELS,
@@ -76,7 +84,7 @@ export default Plugin.define({
     createEffect(() => {
       appearancePublisher.publish(appearanceDraft() ?? savedAppearance())
     })
-    // 快捷入口发布：跟随已保存设置（保存／重新读取／导入后自动刷新）；启动时也会发布一次。
+    // 快捷入口发布：跟随已保存设置（保存／重新读取后自动刷新）；启动时也会发布一次。
     createEffect(() => {
       shortcutsPublisher.publish(shortcutsOf(settings()) ?? {})
     })
@@ -111,9 +119,14 @@ export default Plugin.define({
     function displayRecords(): RegisteredCard[] {
       const byID = new Map(registrations().map((record) => [record.id, record]))
       const current = effectiveSettings()
+      // 官方块状态来自 cli.json 的 plugins 指令；读不到时按“原生开启”处理，
+      // 只隐藏替代卡，避免原生与替代同时出现。
+      const native = fileStatus()?.official.native
       return current.order.flatMap((id) => {
         const entry = byID.get(id)
-        return entry && !current.hidden.includes(id) ? [entry] : []
+        if (!entry || current.hidden.includes(id)) return []
+        if (replacementVisible(id, native) === false) return []
+        return [entry]
       })
     }
 
@@ -147,7 +160,7 @@ export default Plugin.define({
     }
 
     function savedToast(message: string) {
-      if (!disposed) context.ui.toast.show({ title: "侧栏宿主", message: `${message}，已保存到 cli.json；若其他窗口未同步，请重启其 TUI。`, variant: "success", duration: 6000 })
+      if (!disposed) context.ui.toast.show({ title: "侧栏宿主", message: `${message}，已保存。`, variant: "success", duration: 6000 })
     }
 
     /** 写后确认读到的状态：一次性应用到四个信号，避免各写入路径各写一份。 */
@@ -160,7 +173,7 @@ export default Plugin.define({
     }
 
     /** 文件被其他窗口或 /sidebar-host-* 命令改过时，写入必须让位。 */
-    const FILE_CHANGED = "cli.json 的 sidebarCards 已被其他窗口或命令修改；为避免覆盖外部修改，本次保存已取消。请重新打开 /sidebar-cards 读取最新设置。"
+    const FILE_CHANGED = "cli.json 的 sidebarCards 已被其他窗口或命令修改；为避免覆盖外部修改，本次保存已取消。请重新打开 /sidebar_setting 读取最新设置。"
 
     /**
      * 保存排列草稿：基线用**原始**设置（raw，不含内存补齐的新注册卡片），
@@ -291,25 +304,25 @@ export default Plugin.define({
       const status = await refreshStatus()
       if (disposed) return
       if (status.hasSettings || configured()) {
-        await context.ui.dialog.alert({ title: "已有文件配置", message: "sidebarCards 已存在，文件优先；不会用旧存档覆盖。请直接编辑文件或管理卡片。" })
+        await context.ui.dialog.alert({ title: "已有配置", message: "当前侧栏配置已存在，无需迁移。" })
         return
       }
       if (!status.writable) { await writeFailure(new Error(status.reason)); return }
       const candidates = importCandidates()
       if (!candidates.length) {
-        await context.ui.dialog.alert({ title: "没有可导入设置", message: "未读到旧侧栏设置（插件存储可能隔离）。可在宿主 options 中提供 legacySettings 候选，或直接编辑 sidebarCards；未自动迁移或删除旧存档。" })
+        await context.ui.dialog.alert({ title: "没有可迁移的设置", message: "没有找到旧版侧栏排序。" })
         return
       }
-      const chosen = await context.ui.dialog.select<string>({ title: "选择导入来源", options: candidates.map((candidate, index) => ({ title: candidate.source, value: String(index) })) })
+      const chosen = await context.ui.dialog.select<string>({ title: "选择迁移来源", options: candidates.map((candidate, index) => ({ title: candidate.source, value: String(index) })) })
       const candidate = chosen === undefined ? undefined : candidates[Number(chosen)]
       if (!candidate) return
       const next = fullSettings(candidate.settings)
-      const accepted = await context.ui.dialog.confirm({ title: "导入已有侧栏设置到 cli.json", message: `来源：${candidate.source}\n顺序：${next.order.join(" → ")}\n隐藏：${next.hidden.join("、") || "（无）"}\n不会删除旧存档。` })
+      const accepted = await context.ui.dialog.confirm({ title: "迁移旧版侧栏排序", message: `来源：${candidate.source}\n顺序：${next.order.join(" → ")}\n隐藏：${next.hidden.join("、") || "（无）"}` })
       if (!accepted || disposed) return
       activeWrites++
       try {
         const outcome = await config.update((_current, hasSettings) => {
-          if (hasSettings) throw new Error("另一进程已添加 sidebarCards，已取消导入；文件配置优先")
+          if (hasSettings) throw new Error("配置已被其他窗口修改，已取消迁移")
           return { settings: next, result: "import", save: true }
         })
         if (disposed) return
@@ -321,23 +334,53 @@ export default Plugin.define({
       finally { activeWrites-- }
     }
 
+    function officialState(): OfficialState {
+      const status = fileStatus()
+      const native = status?.official.native ?? nativeOn()
+      const loaded = registrations().map((entry) => entry.id)
+      return {
+        mode: officialModeOf(native),
+        native,
+        missing: missingReplacements(native, loaded).map((section) => section.replacementCardID!),
+        unavailable: OFFICIAL_SECTIONS.flatMap((section) =>
+          section.replacementCardID !== undefined && !loaded.includes(section.replacementCardID)
+            ? [section.replacementCardID]
+            : [],
+        ),
+        readable: status?.official.readable ?? false,
+        writable: status?.writable ?? false,
+        reason: status?.reason ?? "尚未检查",
+      }
+    }
+
     function statusText(): string {
       const status = fileStatus()
       const current = effectiveSettings()
+      const official = officialState()
       const different = status?.readable && !inlineCliConfigActive() && !sameSidebarCards(settings(), status.settings)
       return [
         `宿主 ${OWNER}｜seam v${SEAM_VERSION}｜${handle.adopted ? "已接管注册表" : "新建注册表"}`,
         `配置来源：${inlineCliConfigActive() ? "CLI options（环境变量覆盖，文件只读）" : configured() ? "cli.json" : "默认（不自动采用旧 storage）"}`,
         `文件：${config.path}`,
         `写入：${status?.writable ? "可写" : "只读／待检查"}｜${status?.reason ?? "尚未检查"}`,
-        different ? "磁盘设置与当前展示不同，请重启 TUI，或打开 /sidebar-cards 重新读取。" : "菜单确认保存后本窗口立即应用；其他窗口未同步时重启 TUI。",
-        preview() ? "排列预览中：/sidebar-cards 窗口有未保存的排序／显隐草稿（仅本进程生效，未写文件）。" : "无未保存预览。",
+        different ? "磁盘设置与当前展示不同，请重启 TUI，或打开 /sidebar_setting 重新读取。" : "菜单确认保存后本窗口立即应用；其他窗口未同步时重启 TUI。",
+        preview() ? "排列预览中：/sidebar_setting 窗口有未保存的排序／显隐草稿（仅本进程生效，未写文件）。" : "无未保存预览。",
+        `官方块：${officialModeTitle(official.mode)}｜${OFFICIAL_SECTIONS.map((section) => `${section.title}=${official.native[section.key] ? "原生开" : "原生关"}`).join(" ")}`,
+        `官方替代：${OFFICIAL_SECTIONS.map((section) => {
+          const replacement = section.replacementCardID
+          if (replacement === undefined) return `${section.title}=无替代`
+          const loaded = findRecord(replacement) !== undefined
+          const visible = replacementVisible(replacement, official.native) === true
+          return `${section.title}=${!loaded ? "未加载" : visible ? "显示" : "隐藏"}`
+        }).join(" ")}`,
+        official.missing.length ? `官方缺口：${official.missing.join("、")}（原生已关但替代卡未加载）` : "官方缺口：无",
+        `替代模式前置：${official.unavailable.length ? `缺少 ${official.unavailable.join("、")}` : "替代卡齐全"}`,
         `已注册：${registrations().map((entry) => `${entry.id}#${entry.generation}`).join(" ") || "（无）"}`,
         `实际顺序：${current.order.map((id) => `${labelFor(id)}${current.hidden.includes(id) ? "（隐藏）" : ""}${findRecord(id) ? "" : "（未加载）"}`).join(" → ") || "（空）"}`,
         `写入成功 ${writes}｜失败 ${failures}｜进行中 ${activeWrites}`,
         `最近错误：${lastError() || "（无）"}`,
         `配置诊断：${issues().join("；") || "（无）"}`,
-        `导入：仅显式预览确认后写入；旧存档保留，不参与常规排序。`,
+        `旧版迁移：仅在当前没有配置时可用。`,
         `启动待接单：${drained.join(" ") || "（无）"}｜当前排队 ${pendingQueue(globalThis).length}`,
         ...handle.seam.diagnostics().slice(-8).map((entry) => `${entry.code}: ${entry.message}`),
       ].join("\n")
@@ -368,16 +411,8 @@ export default Plugin.define({
       saveShortcuts,
       savedAppearance,
       setAppearanceDraft,
-      runImport: importSettings,
       labelFor,
       registrations,
-      fileState: (): ControlFileState => ({
-        writable: fileStatus()?.writable ?? false,
-        reason: fileStatus()?.reason ?? "尚未检查",
-        path: config.path,
-        configured: configured(),
-        inline: inlineCliConfigActive(),
-      }),
     } satisfies ControlWindowHost)
     const ControlSlot = controlWindow.Slot
     const disposeSlot = context.ui.slot({ append: "sidebar.content", render: (input) => <SidebarHost sessionID={input.sessionID} /> })
@@ -398,7 +433,7 @@ export default Plugin.define({
         context.keymap.layer(() => ({
           mode: "global",
           commands: [
-            { id: "sidebar-host-zh.cards", title: "侧栏宿主：管理卡片", description: "排列／布局／颜色／快捷入口及各卡展示设置，按页预览与保存", group: "侧栏", palette: true, slash: { name: "sidebar-cards" }, run: () => controlWindow.open() },
+            { id: "sidebar-host-zh.cards", title: "侧栏卡片设置", group: "侧栏", palette: true, slash: { name: "sidebar_setting" }, run: () => controlWindow.open() },
             ...(["show", "hide", "up", "down"] as const).map((action) => ({
               id: `sidebar-host-zh.${action}`,
               title: `侧栏宿主：${{ show: "显示卡片", hide: "隐藏卡片", up: "卡片上移", down: "卡片下移" }[action]}`,
@@ -411,7 +446,7 @@ export default Plugin.define({
                 await act(id, action)
               },
             })),
-            { id: "sidebar-host-zh.import", title: "侧栏宿主：导入旧设置", group: "侧栏", ...hostDirectKeys("sidebar-host-import"), run: importSettings },
+            { id: "sidebar-host-zh.import", title: "侧栏宿主：迁移旧版排序", group: "侧栏", ...hostDirectKeys("sidebar-host-import"), run: importSettings },
             { id: "sidebar-host-zh.status", title: "侧栏宿主：状态与诊断", group: "侧栏", ...hostDirectKeys("sidebar-host-status"), run: async () => {
               await refreshStatus()
               if (!disposed) await context.ui.dialog.alert({ title: "侧栏宿主状态", message: statusText() })

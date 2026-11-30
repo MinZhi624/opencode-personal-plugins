@@ -7,10 +7,28 @@ import { fileURLToPath } from "node:url"
 import { randomUUID } from "node:crypto"
 import { applyEdits, modify, parse, parseTree, type Node, type ParseError } from "jsonc-parser"
 import { parseSidebarCards, sameSidebarCards, type SidebarCardSettings } from "./host-settings.ts"
+import {
+  directivesToApply,
+  nativeOff,
+  nativeOn,
+  officialModeOf,
+  officialStateOf,
+  sameOfficialState,
+  type OfficialMode,
+  type OfficialNativeState,
+} from "./official.ts"
 
-const HOST_PACKAGE = "opencode-sidebar-host-zh"
+const HOST_PACKAGE = "mz-opencode-sidebar-host-zh"
 const HOST_DIRECTORY = fileURLToPath(new URL("../", import.meta.url))
 const queues = new Map<string, Promise<unknown>>()
+
+export interface CliOfficialStatus {
+  /** 三条官方块当前是否启用（原生插件）。 */
+  native: OfficialNativeState
+  mode: OfficialMode
+  /** 是否成功读到 plugins 数组；读失败时按全部原生开启处理。 */
+  readable: boolean
+}
 
 export interface CliCardConfigStatus {
   path: string
@@ -21,11 +39,20 @@ export interface CliCardConfigStatus {
   /** 从唯一条目读出的排序／显隐与可选形状（bar／bars）；读失败时为空缺省值。 */
   settings: SidebarCardSettings
   issues: string[]
+  official: CliOfficialStatus
+}
+
+export interface CliOfficialChange {
+  /** 目标模式；指令已经生效时 save=false。 */
+  mode: Exclude<OfficialMode, "mixed">
+  save: boolean
 }
 
 export interface CliCardChange<T> {
   /** 待写入的完整偏好；形状字段缺省＝删除文件中对应键。 */
   settings: SidebarCardSettings
+  /** 只改官方块指令时省略或保持 save=false，不重写 sidebarCards。 */
+  official?: CliOfficialChange
   result: T
   save: boolean
 }
@@ -127,19 +154,21 @@ async function hostEntry(packageName: unknown, path: string): Promise<boolean> {
 async function locate(text: string, path: string) {
   const { config, tree } = document(text)
   if (!Array.isArray(config.plugins)) fail("cli.json 缺少 plugins 数组；请手动配置宿主")
+  const plugins = config.plugins
   const matches: number[] = []
-  for (let index = 0; index < config.plugins.length; index++) {
-    const entry: unknown = config.plugins[index]
+  for (let index = 0; index < plugins.length; index++) {
+    const entry: unknown = plugins[index]
     if (await hostEntry(record(entry) ? entry.package : entry, path)) matches.push(index)
   }
   if (matches.length !== 1) fail(matches.length ? "宿主条目重复，已拒绝写入；请只保留一个宿主" : "无法唯一定位当前宿主条目；请使用宿主包目录的实际路径")
   const index = matches[0]!
-  const entry: unknown = config.plugins[index]
+  const entry: unknown = plugins[index]
   const options = record(entry) ? entry.options : undefined
   if (options !== undefined && !record(options)) fail("宿主 options 不是对象，已拒绝写入")
   const hasSettings = record(options) && Object.hasOwn(options, "sidebarCards")
   const parsed = parseSidebarCards(sidebarCardsOf(tree, index))
-  return { index, entry, hasSettings, ...parsed }
+  const official = officialStateOf(plugins)
+  return { index, entry, hasSettings, ...parsed, official, pluginsLength: plugins.length }
 }
 
 async function snapshot(path: string) {
@@ -180,13 +209,27 @@ export function createCliCardConfig(path = cliConfigPath()) {
         reason = cliConfigError(error)
         canWrite = false
       }
-      return { path, readable: true, writable: canWrite, reason, hasSettings: current.located.hasSettings, settings: current.located.settings, issues: current.located.issues }
+      const official = current.located.official
+      return {
+        path, readable: true, writable: canWrite, reason,
+        hasSettings: current.located.hasSettings,
+        settings: current.located.settings,
+        issues: current.located.issues,
+        official: { native: official, mode: officialModeOf(official), readable: true },
+      }
     } catch (error) {
-      return { path, readable: false, writable: false, reason: cliConfigError(error), hasSettings: false, settings: { order: [], hidden: [] }, issues: [] }
+      const official = nativeOn()
+      return {
+        path, readable: false, writable: false, reason: cliConfigError(error),
+        hasSettings: false, settings: { order: [], hidden: [] }, issues: [],
+        official: { native: official, mode: "native", readable: false },
+      }
     }
   }
 
-  async function commit<T>(change: (settings: SidebarCardSettings, hasSettings: boolean) => CliCardChange<T>): Promise<CliCardWrite<T>> {
+  async function commit<T>(
+    change: (settings: SidebarCardSettings, hasSettings: boolean, official: OfficialNativeState) => CliCardChange<T>,
+  ): Promise<CliCardWrite<T>> {
     const lockPath = `${path}.sidebar-host.lock`
     const initial = await snapshot(path)
     await writable(path, initial.stat.mode)
@@ -196,9 +239,17 @@ export function createCliCardConfig(path = cliConfigPath()) {
       await lock.writeFile(JSON.stringify({ pid: process.pid, createdAt: Date.now() }))
       const current = await snapshot(path)
       await writable(path, current.stat.mode)
-      const next = change(current.located.settings, current.located.hasSettings)
-      if (!next.save) {
-        return { status: { path, readable: true, writable: true, reason: "顺序未变化，无需写入", hasSettings: current.located.hasSettings, settings: current.located.settings, issues: current.located.issues }, result: next.result, saved: false }
+      const next = change(current.located.settings, current.located.hasSettings, current.located.official)
+      const officialSave = next.official?.save === true
+      if (!next.save && !officialSave) {
+        return {
+          status: {
+            path, readable: true, writable: true, reason: "设置与官方指令均未变化，无需写入",
+            hasSettings: current.located.hasSettings, settings: current.located.settings, issues: current.located.issues,
+            official: { native: current.located.official, mode: officialModeOf(current.located.official), readable: true },
+          },
+          result: next.result, saved: false,
+        }
       }
       const parsed = parseSidebarCards(next.settings)
       if (parsed.issues.length || !sameSidebarCards(parsed.settings, next.settings)) fail("待写入的卡片设置无效，已拒绝写入")
@@ -206,30 +257,47 @@ export function createCliCardConfig(path = cliConfigPath()) {
       const formattingOptions = { insertSpaces: !indent.includes("\t"), tabSize: indent.includes("\t") ? 1 : indent.length, eol: current.text.includes("\r\n") ? "\r\n" : "\n" }
       let text = current.text
       const base = ["plugins", current.located.index]
-      // 字符串条目先转对象，已有对象的其余 options 原样保留。
-      if (typeof current.located.entry === "string") {
-        text = applyEdits(text, modify(text, base, { package: current.located.entry, options: {} }, { formattingOptions }))
+      if (next.save) {
+        // 字符串条目先转对象，已有对象的其余 options 原样保留。
+        if (typeof current.located.entry === "string") {
+          text = applyEdits(text, modify(text, base, { package: current.located.entry, options: {} }, { formattingOptions }))
+        }
+        // 逐字段定位写回（用校验后的规范值）：不整份重写 sidebarCards，
+        // 文件里其余字段、注释与格式原样保留；形状字段为 undefined 时
+        // jsonc-parser 删除对应键（未设置即删除，不留下空的 bars）。
+        for (const [field, value] of [
+          ["order", parsed.settings.order],
+          ["hidden", parsed.settings.hidden],
+          ["bar", parsed.settings.bar],
+          ["bars", parsed.settings.bars],
+          ["barWidth", parsed.settings.barWidth],
+          ["barWidths", parsed.settings.barWidths],
+          ["layout", parsed.settings.layout],
+          ["cardLayout", parsed.settings.cardLayout],
+          ["colors", parsed.settings.colors],
+          ["cardColors", parsed.settings.cardColors],
+          ["shortcuts", parsed.settings.shortcuts],
+        ] as const) {
+          text = applyEdits(text, modify(text, [...base, "options", "sidebarCards", field], value, { formattingOptions }))
+        }
       }
-      // 逐字段定位写回（用校验后的规范值）：不整份重写 sidebarCards，
-      // 文件里其余字段、注释与格式原样保留；形状字段为 undefined 时
-      // jsonc-parser 删除对应键（未设置即删除，不留下空的 bars）。
-      for (const [field, value] of [
-        ["order", parsed.settings.order],
-        ["hidden", parsed.settings.hidden],
-        ["bar", parsed.settings.bar],
-        ["bars", parsed.settings.bars],
-        ["barWidth", parsed.settings.barWidth],
-        ["barWidths", parsed.settings.barWidths],
-        ["layout", parsed.settings.layout],
-        ["cardLayout", parsed.settings.cardLayout],
-        ["colors", parsed.settings.colors],
-        ["cardColors", parsed.settings.cardColors],
-        ["shortcuts", parsed.settings.shortcuts],
-      ] as const) {
-        text = applyEdits(text, modify(text, [...base, "options", "sidebarCards", field], value, { formattingOptions }))
+      const expected = officialSave
+        ? next.official!.mode === "adapter"
+          ? nativeOff()
+          : nativeOn()
+        : undefined
+      if (officialSave) {
+        // 只追加改变块状态的指令；后追加的指令覆盖旧指令，保留文件其余内容与注释。
+        let index = current.located.pluginsLength
+        for (const directive of directivesToApply(current.located.official, next.official!.mode)) {
+          text = applyEdits(text, modify(text, ["plugins", index++], directive, { formattingOptions }))
+        }
       }
       const validated = await locate(text, path)
-      if (!validated.hasSettings || validated.issues.length || !sameSidebarCards(validated.settings, next.settings)) fail("生成的配置未通过校验，原文件不变")
+      if (next.save && (!validated.hasSettings || validated.issues.length || !sameSidebarCards(validated.settings, next.settings))) {
+        fail("生成的配置未通过校验，原文件不变")
+      }
+      if (expected && !sameOfficialState(validated.official, expected)) fail("生成的官方侧栏指令未通过校验，原文件不变")
       const temporaryPath = join(dirname(path), `.cli.sidebar-host-${randomUUID()}.tmp`)
       const file = await open(temporaryPath, "wx", current.stat.mode & 0o7777)
       temporary = temporaryPath
@@ -246,10 +314,27 @@ export function createCliCardConfig(path = cliConfigPath()) {
       await rename(temporary, path)
       temporary = undefined
       const confirmed = await snapshot(path)
-      if (confirmed.text !== text || !sameSidebarCards(confirmed.located.settings, next.settings)) {
+      if (confirmed.text !== text) {
         fail("写入后的文件已变化，保存无法确认；请重新读取配置，不要覆盖其他程序的修改")
       }
-      return { status: { path, readable: true, writable: true, reason: "已写入并重新读取确认", hasSettings: true, settings: confirmed.located.settings, issues: confirmed.located.issues }, result: next.result, saved: true }
+      if (next.save && !sameSidebarCards(confirmed.located.settings, next.settings)) {
+        fail("写入后的文件已变化，保存无法确认；请重新读取配置，不要覆盖其他程序的修改")
+      }
+      if (expected && !sameOfficialState(confirmed.located.official, expected)) {
+        fail("写入后的文件已变化，保存无法确认；请重新读取配置，不要覆盖其他程序的修改")
+      }
+      return {
+        status: {
+          path, readable: true, writable: true, reason: "已写入并重新读取确认",
+          hasSettings: confirmed.located.hasSettings, settings: confirmed.located.settings, issues: confirmed.located.issues,
+          official: {
+            native: confirmed.located.official,
+            mode: officialModeOf(confirmed.located.official),
+            readable: true,
+          },
+        },
+        result: next.result, saved: true,
+      }
     } finally {
       if (temporary) await unlink(temporary).catch(() => {})
       await lock.close().catch(() => {})
@@ -257,12 +342,36 @@ export function createCliCardConfig(path = cliConfigPath()) {
     }
   }
 
-  function update<T>(change: (settings: SidebarCardSettings, hasSettings: boolean) => CliCardChange<T>): Promise<CliCardWrite<T>> {
+  function update<T>(
+    change: (settings: SidebarCardSettings, hasSettings: boolean, official: OfficialNativeState) => CliCardChange<T>,
+  ): Promise<CliCardWrite<T>> {
     const previous = queues.get(path) ?? Promise.resolve()
     const operation = previous.catch(() => {}).then(() => commit(change))
     queues.set(path, operation)
     void operation.finally(() => { if (queues.get(path) === operation) queues.delete(path) }).catch(() => {})
     return operation
   }
-  return { path, read, update }
+
+  /**
+   * 只切换官方块来源：不重写 sidebarCards，只向 plugins 末尾追加必要的开关指令。
+   * baseline 是打开设置页时读到的官方状态；文件被外部改过时确定性拒绝。
+   */
+  function saveOfficialMode(
+    mode: Exclude<OfficialMode, "mixed">,
+    baseline: OfficialNativeState,
+  ): Promise<CliCardWrite<"official-mode">> {
+    return update((settings, _hasSettings, official) => {
+      if (!sameOfficialState(official, baseline)) {
+        throw new Error("cli.json 的官方侧栏指令已被其他窗口修改；请重新读取后再切换")
+      }
+      return {
+        settings,
+        official: { mode, save: directivesToApply(official, mode).length > 0 },
+        result: "official-mode" as const,
+        save: false,
+      }
+    })
+  }
+
+  return { path, read, update, saveOfficialMode }
 }

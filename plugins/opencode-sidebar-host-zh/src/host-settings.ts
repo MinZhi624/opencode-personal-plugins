@@ -85,7 +85,7 @@ export interface SidebarCardSettings {
   cardColors?: Record<string, SidebarColors>
   /**
    * 快捷入口显隐（按类别分别控制斜杠与命令面板入口）。
-   * 缺省类别／通道视为显示；主入口 /sidebar-cards 没有开关，始终可达。
+   * 缺省类别／通道视为显示；主入口 /sidebar_setting 没有开关，始终可达。
    */
   shortcuts?: SidebarShortcuts
 }
@@ -327,11 +327,22 @@ export function parseSidebarCards(value: unknown): { settings: SidebarCardSettin
   return { settings, issues }
 }
 
+/**
+ * 除 order／hidden 外的全部展示偏好（外观＋快捷入口）。
+ * 任何重建 settings 的路径都必须原样带上，否则写回时 undefined 会被当成“删除该键”。
+ */
+function presentationFields(settings: SidebarCardSettings): Omit<SidebarCardSettings, "order" | "hidden"> {
+  const next: Omit<SidebarCardSettings, "order" | "hidden"> = { ...appearanceOf(settings) }
+  const shortcuts = shortcutsOf(settings)
+  if (shortcuts !== undefined) next.shortcuts = shortcuts
+  return next
+}
+
 /** 完整序列：未知／隐藏项占位；新注册项仅在内存追加，不自动写文件。 */
 export function completeSidebarCards(settings: SidebarCardSettings, registeredIDs: readonly string[]): SidebarCardSettings {
   const order = [...settings.order]
   for (const id of registeredIDs) if (!order.includes(id)) order.push(id)
-  return { order, hidden: [...settings.hidden], ...appearanceOf(settings) }
+  return { order, hidden: [...settings.hidden], ...presentationFields(settings) }
 }
 
 export function changeSidebarCard(
@@ -342,19 +353,19 @@ export function changeSidebarCard(
   const order = [...settings.order]
   let hidden = [...settings.hidden]
   // 排序／显隐的修改不得丢失已保存的展示偏好（形状／宽度／布局／颜色／快捷入口）。
-  const appearance = appearanceOf(settings)
+  const presentation = presentationFields(settings)
   if (action === "show" || action === "hide") {
     if (!order.includes(id)) order.push(id)
     hidden = hidden.filter((item) => item !== id)
     if (action === "hide") hidden.push(id)
-    return { settings: { order, hidden, ...appearance }, result: "ok" }
+    return { settings: { order, hidden, ...presentation }, result: "ok" }
   }
   const index = order.indexOf(id)
   if (index === -1) return { settings, result: "unknown" }
   const target = index + (action === "up" ? -1 : 1)
   if (target < 0 || target >= order.length) return { settings, result: "boundary" }
   ;[order[index], order[target]] = [order[target]!, order[index]!]
-  return { settings: { order, hidden, ...appearance }, result: "ok" }
+  return { settings: { order, hidden, ...presentation }, result: "ok" }
 }
 
 function sameValue<T>(a: T | undefined, b: T | undefined): boolean {

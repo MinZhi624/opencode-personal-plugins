@@ -3,7 +3,7 @@
  *
  * 卡片插件只需从宿主包导入本模块，不需要知道 Seam 的锚点细节，也不需要镜像契约：
  *
- *   import { registerSidebarCard } from "opencode-sidebar-host-zh/card"
+ *   import { registerSidebarCard } from "mz-opencode-sidebar-host-zh/card"
  *   // 或高层工厂：
  *   import { defineSidebarCardPlugin } from "opencode-sidebar-host-zh/card"
  *

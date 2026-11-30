@@ -190,28 +190,28 @@ const plugin = Plugin.define({
           commands: [
             {
               id: "quota.limits",
-              title: "额度上限",
+              title: "查看额度上限",
               group: "OpenCode 额度",
               palette: true,
               run: () => quotaWindow.open("limits"),
             },
             {
               id: "quota.usage",
-              title: "额度用量：Token 与 API 费用",
+              title: "查看用量与费用",
               group: "OpenCode 额度",
               palette: true,
               run: () => quotaWindow.open("usage"),
             },
             {
               id: "quota.status",
-              title: "额度状态报告",
+              title: "查看状态报告",
               group: "OpenCode 额度",
               palette: true,
               run: () => quotaWindow.open("system"),
             },
             {
               id: "quota.settings",
-              title: "额度：设置",
+              title: "额度设置",
               group: "OpenCode 额度",
               palette: true,
               // The server lists /quota, /quota_usage and /quota_status; this one is TUI-only.

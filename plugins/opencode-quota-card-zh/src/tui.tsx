@@ -51,6 +51,7 @@ export default Plugin.define({
       actions: [
         {
           title: "打开额度设置",
+          closeWindow: true,
           run: () => {
             // 先确认命令可达再派发：opencode-quota-zh 的 TUI 插件未启用时该命令
             // 不在可达列表里，明确报错，不静默 dispatch 造成假成功。
@@ -66,7 +67,7 @@ export default Plugin.define({
           },
         },
       ],
-      note: "其余项见额度设置。",
+      note: "额度设置在额度窗口中。",
     })
     return () => {
       disposeControls()

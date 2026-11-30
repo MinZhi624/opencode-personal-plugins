@@ -5,7 +5,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import type { BoxRenderable } from "@opentui/core"
-import { copyText } from "./clipboard.ts"
+
 import { createSessionCostSummary } from "./metrics/session-cost-summary.ts"
 import type { SessionCostSummary } from "./metrics/session-cost-summary.ts"
 import { formatTokenCount, totalTokenBuckets } from "./metrics/token-buckets.ts"
@@ -45,6 +45,10 @@ const DEFAULT_MAX_ENTRIES = 10
 const DEFAULT_TTL_DAYS = 3
 
 export const SUBAGENT_TTL_OPTIONS = [3, 7, 14, 30, 0] as const
+
+/** 与宿主 OpenCode 顶部 spinner 同一套帧与节奏：点阵小方块旋转。 */
+const SPIN_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const
+const SPIN_INTERVAL = 80
 
 export function clampMaxEntries(value: unknown): number {
   const parsed = typeof value === "number" ? value : parseInt(String(value ?? ""), 10)
@@ -214,11 +218,32 @@ export function SubAgentPanel(props: {
     return Object.entries(props.state.byParent).flatMap(([parentID, entries]) => parents.has(parentID) ? entries : [])
   })
   const doneCount = createMemo(() => taskEntries().filter((entry) => entry.status === "done" || entry.status === "cancelled").length)
-  const runningCount = createMemo(() => taskEntries().filter((entry) => entry.status === "running" || entry.status === "cancel_requested").length)
+  const runningCount = createMemo(() => taskEntries().filter((entry) => entry.status === "running").length)
+  const cancellingCount = createMemo(() => taskEntries().filter((entry) => entry.status === "cancel_requested").length)
+  /** 标题里的“活跃”：运行中与取消中都算。 */
+  const activeCount = createMemo(() => runningCount() + cancellingCount())
   const errorCount = createMemo(() => taskEntries().filter((entry) => entry.status === "error").length)
   const statusText = (status: Status) => ({ running: "运行中", done: "已完成", cancel_requested: "取消中", cancelled: "已取消", error: "失败" })[status]
   const dot = (status: Status) => status === "error" ? "✕" : status === "running" || status === "cancel_requested" ? "●" : "✓"
   const color = (status: Status) => status === "error" ? theme.text.feedback.error.base : status === "running" || status === "cancel_requested" ? warnColor() : theme.text.feedback.success.base
+  /** 运行态用 1 格方块旋转；静止状态保持原有符号，宽度始终为 1 列。 */
+  function StatusGlyph(props: { status: Status; color: string }) {
+    const [frame, setFrame] = createSignal(0)
+    createEffect(() => {
+      if (props.status !== "running") return
+      setFrame(0)
+      const timer = setInterval(() => setFrame((value) => (value + 1) % SPIN_FRAMES.length), SPIN_INTERVAL)
+      onCleanup(() => clearInterval(timer))
+    })
+    return (
+      <Show
+        when={props.status === "running"}
+        fallback={<text fg={props.color} flexShrink={0}>{props.status === "cancel_requested" ? "◌" : dot(props.status)}</text>}
+      >
+        <text fg={props.color} flexShrink={0}>{SPIN_FRAMES[frame()]}</text>
+      </Show>
+    )
+  }
   const duration = (entry: Entry) => {
     void tick()
     const seconds = Math.max(0, Math.round(((entry.ended ?? Date.now()) - entry.started) / 1000))
@@ -279,12 +304,46 @@ export function SubAgentPanel(props: {
   // 布局偏好：缩进／附加行距／行名宽度／分隔线；缺省时保持原有观感
   const indent = () => display().layout.indent ?? 0
   const lineGap = () => display().layout.lineGap
-  const labelWidth = () => display().layout.labelWidth
   const withDivider = () => display().layout.divider === true
+  /** 详情行：短值右对齐；长值（模型）单独换行并缩进，避免贴着左边溢出的怪观感。 */
+  function DetailRow(props: { label: string; value: string; color?: string; stacked?: boolean }) {
+    if (props.stacked) {
+      return (
+        <box flexDirection="column">
+          <text fg={mutedColor()}>{props.label}</text>
+          <box paddingLeft={2}>
+            <text fg={props.color ?? bodyColor()} wrapMode="word">{props.value}</text>
+          </box>
+        </box>
+      )
+    }
+    return (
+      <box flexDirection="row" flexWrap="wrap" justifyContent="space-between">
+        <text fg={mutedColor()}>{props.label}</text>
+        <text fg={props.color ?? bodyColor()} wrapMode="word">{props.value}</text>
+      </box>
+    )
+  }
+  /** 详情动作：方括号 + 粗体给出明确的按钮语义，悬停时加浅底。 */
+  function DetailAction(props: { label: string; color: string; onPress: () => void }) {
+    const [hovered, setHovered] = createSignal(false)
+    return (
+      <box
+        flexDirection="row"
+        flexShrink={0}
+        backgroundColor={hovered() ? theme.background?.raised.high : undefined}
+        onMouseOver={() => setHovered(true)}
+        onMouseOut={() => setHovered(false)}
+        onMouseDown={props.onPress}
+      >
+        <text fg={props.color} wrapMode="none"><b>{`[ ${props.label} ]`}</b></text>
+      </box>
+    )
+  }
   // 面板宽度测量：条目行靠它把标题截到「● 标题 时长 Tokens」一行放得下。
   const [measured, setMeasured] = createSignal(0)
   // 单行预算：实测宽度（减去缩进与嵌套缩进）里，可变文本最多占几列。
-  // 首帧还没测到宽度时按 26 列兜底（与用户节点卡同一策略），测得后立即精确。
+  // 首帧还没测到宽度时按 26 列兜底，测得后立即精确。
   const lineBudget = (fixedColumns: number, gutter = 0) => {
     const width = measured()
     if (width <= 0) return 26
@@ -308,45 +367,76 @@ export function SubAgentPanel(props: {
   }
   const EntryItem = (row: { entry: Entry; index: number; nested?: boolean }) => {
     const entry = row.entry
+    const [hovered, setHovered] = createSignal(false)
     const result = () => {
       void tick()
       return entry.childID ? props.runtime?.metrics.get(entry.childID) : undefined
     }
     const entryTokens = () => result()?.complete && result()?.hasUsage ? totalTokenBuckets(result()!.tokens) : null
-    const tokensText = () => (expanded() !== entry.id && entryTokens() !== null && entryTokens()! > 0 ? formatTokenCount(entryTokens()!) : undefined)
-    // 「● 标题 时长 Tokens」必须留在同一行：标题按剩余列数截断出省略号。
+    // 数值列右对齐：时长至少 6 列、Token 至少 5 列；超长值按实际列宽计算。
+    const tokensText = () => (expanded() !== entry.id && entryTokens() !== null && entryTokens()! > 0 ? formatTokenCount(entryTokens()!).padStart(5) : undefined)
+    const durationText = () => duration(entry).padStart(6)
+    // 「状态 标题 时长 Tokens」必须留在同一行：标题占满中间，数值列靠右。
     // 不用 flexWrap="wrap"——标题过长时它会把行尾的 Token 挤到下一行，屏幕上出现孤立的数字行。
     const titleText = () => {
       const tokens = tokensText()
       const fixed =
-        columnsOf(dot(entry.status)) + columnsOf(duration(entry)) + (tokens === undefined ? 0 : columnsOf(tokens)) +
+        columnsOf(dot(entry.status)) + columnsOf(durationText()) + (tokens === undefined ? 0 : columnsOf(tokens)) +
         (tokens === undefined ? 2 : 3) // 元素之间 gap 1 列
       return fit(entry.title || entry.agent, lineBudget(fixed, row.nested ? 2 : 0))
+    }
+    const modelText = () => {
+      if (!entry.childID) return undefined
+      const model = props.context.data.session.get(entry.childID)?.model
+      return model ? `${model.providerID}/${model.id}` : undefined
     }
     return (
       <box flexDirection="column" paddingLeft={row.nested ? 2 : 0}>
         <Show when={!row.nested && row.index > 0 && withDivider()}><text fg={dividerColor()} wrapMode="none" selectable={false}>{"─".repeat(40)}</text></Show>
-        <box flexDirection="row" gap={1} onMouseDown={() => setExpanded((value) => value === entry.id ? "" : entry.id)}>
-          <text fg={color(entry.status)} flexShrink={0}>{dot(entry.status)}</text>
-          <text fg={bodyColor()} wrapMode="none" flexShrink={1}>{titleText()}</text>
-          <text fg={mutedColor()} flexShrink={0}>{duration(entry)}</text>
-          <Show when={tokensText() !== undefined}><text fg={mutedColor()} flexShrink={0}>{tokensText()}</text></Show>
+        {/* 展开时标题行与详情共用一块浅底，视觉上是一条完整条目。 */}
+        <box
+          flexDirection="column"
+          width="100%"
+          backgroundColor={expanded() === entry.id ? theme.background?.raised.base : undefined}
+        >
+          <box
+            flexDirection="row"
+            width="100%"
+            gap={1}
+            backgroundColor={hovered() ? theme.background?.raised.high : undefined}
+            onMouseOver={() => setHovered(true)}
+            onMouseOut={() => setHovered(false)}
+            onMouseDown={() => setExpanded((value) => value === entry.id ? "" : entry.id)}
+          >
+            <StatusGlyph status={entry.status} color={color(entry.status)} />
+            <text fg={bodyColor()} wrapMode="none" flexGrow={1} flexShrink={1}>{titleText()}</text>
+            <text fg={mutedColor()} flexShrink={0}>{durationText()}</text>
+            <Show when={tokensText() !== undefined}><text fg={mutedColor()} flexShrink={0}>{tokensText()}</text></Show>
+          </box>
+          <Show when={expanded() === entry.id}>
+            <box flexDirection="column" paddingLeft={2} paddingRight={1}>
+              {/* 标题被截断时在详情里补全；word 换行是段落式展开，不会再掉出孤立的行。 */}
+              <Show when={titleText() !== (entry.title || entry.agent)}><text fg={bodyColor()} wrapMode="word">{entry.title || entry.agent}</text></Show>
+              <DetailRow label="代理" value={entry.agent} />
+              <Show when={modelText()}>{(value) => <DetailRow label="模型" value={value()} stacked />}</Show>
+              <DetailRow label="状态" value={statusText(entry.status)} color={color(entry.status)} />
+              <Show when={entryTokens() !== null}><DetailRow label="Token" value={formatTokenCount(entryTokens()!)} /></Show>
+              <Show when={result()?.complete && result()?.hasUsage}><DetailRow label="费用" value={formatCostUsd(result()!.usd, result()!)} /></Show>
+              <box flexDirection="row" flexWrap="wrap" gap={1}>
+                <Show when={entry.childID}>
+                  <DetailAction label="进入会话" color={titleColor()} onPress={() => props.context.ui.router.navigate({ type: "session", sessionID: entry.childID! })} />
+                </Show>
+                <Show when={entry.status === "running"}>
+                  <DetailAction label="取消任务" color={warnColor()} onPress={() => void cancel(entry)} />
+                </Show>
+                <Show when={entry.status === "running" || entry.status === "cancel_requested"}>
+                  <DetailAction label="标记完成" color={mutedColor()} onPress={() => void dismissEntry(entry)} />
+                </Show>
+                <DetailAction label="删除" color={theme.text.feedback.error.base} onPress={() => void deleteEntry(entry)} />
+              </box>
+            </box>
+          </Show>
         </box>
-        <Show when={expanded() === entry.id}>
-        {/* 标题被截断时在详情里补全；word 换行是段落式展开，不会再掉出孤立的行。 */}
-        <Show when={titleText() !== (entry.title || entry.agent)}><text fg={bodyColor()} wrapMode="word">{entry.title || entry.agent}</text></Show>
-        <box flexDirection="row" flexWrap="wrap" justifyContent="space-between"><text fg={mutedColor()}>代理</text><text fg={bodyColor()}>{entry.agent}</text></box>
-        <Show when={entry.childID && props.context.data.session.get(entry.childID)?.model}><box flexDirection="row" flexWrap="wrap" justifyContent="space-between"><text fg={mutedColor()}>模型</text><text fg={bodyColor()}>{(() => { const model = props.context.data.session.get(entry.childID!)!.model!; return `${model.providerID}/${model.id}` })()}</text></box></Show>
-        <box flexDirection="row" flexWrap="wrap" justifyContent="space-between"><text fg={mutedColor()}>状态</text><text fg={color(entry.status)}>{statusText(entry.status)}</text></box>
-        <Show when={entry.childID}><box flexDirection="row" flexWrap="wrap" justifyContent="space-between" onMouseDown={() => void copyText(entry.childID!)}><text fg={mutedColor()}>会话 ID</text><text fg={bodyColor()}>{entry.childID!.slice(0, 18)}… ⎘</text></box></Show>
-        <Show when={entryTokens() !== null}><box flexDirection="row" flexWrap="wrap" justifyContent="space-between"><text fg={mutedColor()}>Token 用量</text><text fg={bodyColor()}>{formatTokenCount(entryTokens()!)}</text></box></Show>
-        <Show when={result()?.complete && result()?.hasUsage}><box flexDirection="row" flexWrap="wrap" justifyContent="space-between"><text fg={mutedColor()}>费用</text><text fg={bodyColor()}>{formatCostUsd(result()!.usd, result()!)}</text></box></Show>
-        <Show when={entry.childID}><box flexDirection="row" flexWrap="wrap" gap={2}><text fg={titleColor()} onMouseDown={() => props.context.ui.router.navigate({ type: "session", sessionID: entry.childID! })}>→ 进入会话</text><Show when={entry.status === "running"}><text fg={warnColor()} onMouseDown={() => void cancel(entry)}>取消任务</text></Show></box></Show>
-        <box flexDirection="row" flexWrap="wrap" gap={2}>
-          <Show when={entry.status === "running" || entry.status === "cancel_requested"}><text fg={mutedColor()} onMouseDown={() => void dismissEntry(entry)}>标记完成</text></Show>
-          <text fg={mutedColor()} onMouseDown={() => void deleteEntry(entry)}>删除这条</text>
-        </box>
-        </Show>
       </box>
     )
   }
@@ -362,11 +452,11 @@ export function SubAgentPanel(props: {
       <box flexDirection="row" flexWrap="wrap" gap={1} onMouseDown={() => void updateView((draft) => { draft.open = !draft.open })}>
         <text fg={titleColor()}>{view.open ? "▼" : "▶"}</text>
         <text fg={titleColor()}><b>子代理</b></text>
-        <Show when={doneCount() > 0 || runningCount() > 0 || errorCount() > 0}>
-          <Show when={doneCount() > 0}><text fg={theme.text.feedback.success.base}>✓{doneCount()}</text></Show>
-          <Show when={runningCount() > 0}><text fg={warnColor()}>●{runningCount()}</text></Show>
-          <Show when={errorCount() > 0}><text fg={theme.text.feedback.error.base}>✕{errorCount()}</text></Show>
+        <Show when={activeCount() > 0}>
+          <text fg={warnColor()}>（{activeCount()} 活跃）</text>
         </Show>
+        <Show when={doneCount() > 0}><text fg={theme.text.feedback.success.base}>✓{doneCount()}</text></Show>
+        <Show when={errorCount() > 0}><text fg={theme.text.feedback.error.base}>✕{errorCount()}</text></Show>
          <Show when={!view.open && summary && summary.descendantCount() > 0}>
           <text fg={mutedColor()}>{summaryTokensText()}</text>
            <text fg={mutedColor()}>{summaryCostText()}</text>
@@ -379,7 +469,7 @@ export function SubAgentPanel(props: {
         <Show when={overflowCount() > 0}>
           {/* 二级分组：独立标题条 + 缩进的组内条目，避免和普通条目混在一起。 */}
           <box flexDirection="row" gap={1} width="100%" backgroundColor={theme.background?.raised.high} onMouseDown={() => setShowAll((value) => !value)}>
-            <text fg={titleColor()} flexShrink={0}>{showAll() ? "▾" : "▸"}</text>
+            <text fg={titleColor()} flexShrink={0}>{showAll() ? "▼" : "▶"}</text>
             <text fg={titleColor()} flexShrink={0}><b>其余 {overflowCount()} 条</b></text>
             {/* 摘要同样按剩余列数截断：过长时不再被折行挤成孤立的一段。 */}
             <Show when={overflowSummary()}><text fg={mutedColor()} wrapMode="none" flexShrink={1}>{fit(overflowSummary(), lineBudget(columnsOf(`其余 ${overflowCount()} 条`) + 3))}</text></Show>
@@ -399,7 +489,10 @@ export function createSubagentController(
 ) {
     const [state, update] = context.storage.store<Persisted>(SUBAGENT_RECORDS_KEY, { initial: { version: 2, byParent: {} } })
     const tools = new Map<string, ToolInfo>()
+    /** 已调用、但还没有子会话 ID 的子代理工具：先记这里，拿到 childID 才落展示记录。 */
+    const pending = new Map<string, { parentID: string; id: string; agent: string; title: string; prompt: string; started: number }>()
     const key = (data: { assistantMessageID: string; id: string }) => `${data.assistantMessageID}\u0000${data.id}`
+    const pendingKey = (sessionID: string, id: string) => `${sessionID}\u0000${id}`
     const findEntry = (childID: string) => {
       for (const entries of Object.values(state.byParent)) {
         const entry = entries.find((item) => item.childID === childID)
@@ -417,22 +510,45 @@ export function createSubagentController(
         const input = event.data.input
         const agent = String(input.agent ?? input.subagent_type ?? input.category ?? "subagent")
         const prompt = String(input.prompt ?? "")
-        const title = String(input.description ?? prompt.replace(/\s+/g, " ").slice(0, 40) ?? agent)
+        const fallback = prompt.replace(/\s+/g, " ").slice(0, 40)
+        const title = String(input.description ?? (fallback || agent))
+        pending.set(pendingKey(event.data.sessionID, event.data.id), {
+          parentID: event.data.sessionID,
+          id: event.data.id,
+          agent,
+          title,
+          prompt,
+          started: event.created,
+        })
+        // progress 先到等极少见情况：已有记录只更新字段，不在这里新建。
         void update((draft) => {
           if (draft.clearedByParent?.[event.data.sessionID]?.includes(event.data.id)) return
-          const entries = draft.byParent[event.data.sessionID] ??= []
-          const existing = entries.find((item) => item.id === event.data.id)
+          const existing = draft.byParent[event.data.sessionID]?.find((item) => item.id === event.data.id)
           if (existing) Object.assign(existing, { agent, prompt, title, status: "running" as const })
-          else entries.push({ id: event.data.id, parentID: event.data.sessionID, agent, prompt, title, status: "running", started: event.created })
         })
       }),
       context.data.on("session.tool.progress", (event) => {
         const childID = typeof event.data.metadata.sessionID === "string" ? event.data.metadata.sessionID : undefined
         if (!childID) return
+        const entryKey = pendingKey(event.data.sessionID, event.data.id)
         void update((draft) => {
-          const entries = draft.byParent[event.data.sessionID] ?? []
-          const entry = entries.find((item) => item.id === event.data.id)
-          if (!entry) return
+          const entries = draft.byParent[event.data.sessionID] ??= []
+          let entry = entries.find((item) => item.id === event.data.id)
+          if (!entry) {
+            const placeholder = pending.get(entryKey)
+            if (!placeholder) return
+            entry = {
+              id: placeholder.id,
+              parentID: placeholder.parentID,
+              childID,
+              agent: placeholder.agent,
+              title: placeholder.title,
+              prompt: placeholder.prompt,
+              status: "running",
+              started: placeholder.started,
+            }
+            entries.push(entry)
+          }
           const previous = entries.find((item) => item.id !== entry.id && item.childID === childID)
           if (previous) {
             entry.started = Math.min(entry.started, previous.started)
@@ -444,25 +560,61 @@ export function createSubagentController(
       }),
       context.data.on("session.tool.success", (event) => {
         const childID = typeof event.data.metadata?.sessionID === "string" ? event.data.metadata.sessionID : undefined
+        const entryKey = pendingKey(event.data.sessionID, event.data.id)
+        const placeholder = pending.get(entryKey)
+        pending.delete(entryKey)
+        if (!childID) {
+          // 没有子会话：不是可跟踪的子代理任务，移除占位，避免把失败的调用画成运行中。
+          void update((draft) => {
+            const entries = draft.byParent[event.data.sessionID]
+            if (!entries) return
+            const index = entries.findIndex((item) => item.id === event.data.id && item.childID === undefined)
+            if (index !== -1) entries.splice(index, 1)
+          })
+          return
+        }
         void update((draft) => {
-          const entry = draft.byParent[event.data.sessionID]?.find((item) => item.id === event.data.id)
-          if (!entry) return
-          if (childID) {
-            const previous = draft.byParent[event.data.sessionID]?.find((item) => item.id !== entry.id && item.childID === childID)
-            if (previous) {
-              entry.started = Math.min(entry.started, previous.started)
-              draft.byParent[event.data.sessionID]!.splice(draft.byParent[event.data.sessionID]!.indexOf(previous), 1)
+          const entries = draft.byParent[event.data.sessionID] ??= []
+          let entry = entries.find((item) => item.id === event.data.id)
+          if (!entry) {
+            if (!placeholder) return
+            entry = {
+              id: placeholder.id,
+              parentID: placeholder.parentID,
+              childID,
+              agent: placeholder.agent,
+              title: placeholder.title,
+              prompt: placeholder.prompt,
+              status: "running",
+              started: placeholder.started,
             }
-            entry.childID = childID
+            entries.push(entry)
           }
-          if (!childID) { entry.status = "done"; entry.ended = event.created }
+          const previous = entries.find((item) => item.id !== entry.id && item.childID === childID)
+          if (previous) {
+            entry.started = Math.min(entry.started, previous.started)
+            entries.splice(entries.indexOf(previous), 1)
+          }
+          entry.childID = childID
         })
-        if (childID) runtime?.metrics.refresh(childID)
+        runtime?.metrics.refresh(childID)
       }),
       context.data.on("session.tool.failed", (event) => {
+        const entryKey = pendingKey(event.data.sessionID, event.data.id)
+        pending.delete(entryKey)
         void update((draft) => {
-          const entry = draft.byParent[event.data.sessionID]?.find((item) => item.id === event.data.id)
-          if (entry) { entry.status = "error"; entry.ended = event.created; entry.error = String(event.data.error?.message ?? "") }
+          const entries = draft.byParent[event.data.sessionID]
+          if (!entries) return
+          const entry = entries.find((item) => item.id === event.data.id)
+          if (!entry) return
+          // 失败前没拿到子会话 ID：这个调用没有真正产生可跟踪的子代理，删掉占位。
+          if (entry.childID === undefined) {
+            entries.splice(entries.indexOf(entry), 1)
+            return
+          }
+          entry.status = "error"
+          entry.ended = event.created
+          entry.error = String(event.data.error?.message ?? "")
         })
       }),
       ...(["session.execution.succeeded", "session.execution.interrupted", "session.execution.failed"] as const).map((eventName) => context.data.on(eventName, (event) => {
@@ -477,10 +629,22 @@ export function createSubagentController(
         runtime?.metrics.refresh(event.data.sessionID, { delayMs: 150 })
       })),
     ]
+    // 旧逻辑会在拿到子会话 ID 前就落一条 running 记录；这类记录无法继续跟踪，
+    // 也常来自被拒绝的 subagent 调用，启动时清掉，避免侧栏出现假的“运行中”。
+    void update((draft) => {
+      for (const [parentID, entries] of Object.entries(draft.byParent)) {
+        const kept = entries.filter((entry) => !(entry.status === "running" && entry.childID === undefined))
+        if (kept.length !== entries.length) draft.byParent[parentID] = kept
+      }
+    })
     return {
       state,
       update,
-      dispose: () => unsubs.forEach((unsubscribe) => unsubscribe()),
+      dispose: () => {
+        unsubs.forEach((unsubscribe) => unsubscribe())
+        pending.clear()
+        tools.clear()
+      },
     }
 }
 

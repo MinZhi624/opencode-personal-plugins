@@ -35,9 +35,9 @@ export interface AppearanceInput {
 /** 六种形状的中文名。 */
 export const SHAPE_TITLES: Record<SidebarBarShape, string> = {
   blocks: "方块",
-  shades: "阴影",
+  shades: "色阶",
   line: "细线",
-  squares: "方形",
+  squares: "方点",
   dots: "圆点",
   none: "无",
 }
@@ -45,10 +45,10 @@ export const SHAPE_TITLES: Record<SidebarBarShape, string> = {
 /** 形状的可选项：不设置（整体＝卡片自己的设置；覆盖＝继承整体）+ 六种形状。 */
 export const SHAPE_CHOICES: readonly (SidebarBarShape | undefined)[] = [undefined, ...SIDEBAR_BAR_SHAPES]
 
-/** 覆盖行“继承整体”的显示词。 */
-export const INHERIT_TITLE = "继承"
+/** 覆盖行“跟随整体”的显示词。 */
+export const INHERIT_TITLE = "跟随整体"
 /** 整体行“不设置”的显示词。 */
-export const UNSET_TITLE = "卡片自身"
+export const UNSET_TITLE = "默认"
 
 /** 覆盖表副本：只复制自有可枚举条目，`__proto__` 等键落成自有数据属性。 */
 export function copyBars(bars: Record<string, SidebarBarShape> | undefined): Record<string, SidebarBarShape> {

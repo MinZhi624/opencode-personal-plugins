@@ -45,6 +45,43 @@ const CARD_TITLE = "额度";
 /** 宽限上限：状态读取确认服务可答后，原生客户端仍未给出快照的等待时间。 */
 const NATIVE_SNAPSHOT_GRACE_MS = 10_000;
 
+type Snapshot = NonNullable<ReturnType<SurfaceHost["quota"]["snapshot"]>>;
+type Provider = Snapshot["providers"][number];
+type Row = Provider["rows"][number];
+
+/** 侧栏额度卡的短名：只影响本卡，不改 /quota 窗口与额度设置。 */
+const SIDEBAR_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  openai: "Openai",
+  "opencode-go": "Opencode",
+  opencode: "Opencode",
+  "opencode-zen": "Opencode",
+  deepseek: "Deepseek",
+};
+
+/** 没有额度数字、只解释“unavailable”的状态行不在侧栏卡里占一行。 */
+function unavailableRow(row: Row): boolean {
+  return row.type === "status" && /unavailable|不可用/i.test(row.text ?? "");
+}
+
+/** 克隆一份只给侧栏卡用的快照：过滤 unavailable，缩短提供商名，OpenAI 不带 (Plus)。 */
+function sidebarSnapshot(snapshot: Snapshot | undefined): Snapshot | undefined {
+  if (!snapshot) return undefined;
+  const providers = snapshot.providers.flatMap((provider): Provider[] => {
+    const rows = provider.rows
+      .filter((row) => !unavailableRow(row))
+      .map((row) => (provider.providerId === "openai" ? { ...row, account: undefined } : row));
+    if (rows.length === 0 && provider.error === undefined) return [];
+    return [
+      {
+        ...provider,
+        label: SIDEBAR_PROVIDER_LABELS[provider.providerId] ?? provider.label,
+        rows,
+      },
+    ];
+  });
+  return { ...snapshot, providers };
+}
+
 /** 卡片展示状态：`native`＝原生面板自行负责；其余为明确的中止态。 */
 type Fallback =
   | { kind: "native" }
@@ -80,6 +117,11 @@ export function NativeQuotaCard(props: NativeQuotaCardProps): JSX.Element {
     const display = current.display;
     return {
       ...current,
+      // 只包侧栏卡读取的快照：/quota 窗口与设置页仍用原 client、原数据。
+      quota: {
+        ...current.quota,
+        snapshot: (sessionID?: string) => sidebarSnapshot(current.quota.snapshot(sessionID)),
+      },
       display: () => {
         const value = display();
         const override = barShape();

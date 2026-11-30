@@ -42,6 +42,18 @@ _Avoid_：禁用功能、停止后台
 累计用量或费用所涵盖的会话集合，例如本会话、已跟踪子代理或二者组成的任务树；不等于 Token 分类或当前上下文占用。
 _Avoid_：上下文大小、Token 分类
 
+**官方块来源（Official Block Source）**：
+Context、Limit、MCP、Todo 等官方侧栏块由 OpenCode 原生插件还是本套宿主替代卡提供；以 `cli.json` 的 `plugins` 指令为唯一真相。
+_Avoid_：官方开关、功能启停
+
+**原生模式（Native Mode）**：
+官方侧栏块由 OpenCode 内置插件渲染的模式；顺序固定，不参与宿主的卡片排序。
+_Avoid_：默认模式、官方主题
+
+**替代模式（Adapter Mode）**：
+官方侧栏块关闭，由宿主替代卡渲染的模式；替代卡进入宿主的排序与显隐。
+_Avoid_：接管模式、迁移模式
+
 ### SSH 远程工作
 
 **SSH 角色（SSH Agent）**：

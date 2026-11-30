@@ -17,12 +17,11 @@
 
 | 插件 | 加载面 | 用途 | 独立说明 |
 | --- | --- | --- | --- |
-| `opencode-quota-zh` | Server + TUI | Provider 额度后台和独立命令（关闭卡片后仍工作） | [README.zh.md](plugins/opencode-quota-zh/README.zh.md) |
-| `opencode-sidebar-host-zh` / `opencode-session-data` | TUI | 排序／显隐宿主和独立共享会话统计 | [README.md](plugins/opencode-sidebar-host-zh/README.md) |
-| `opencode-quota-card-zh` / `opencode-session-overview-zh` / `opencode-subagent-card-zh` / `opencode-skill-panel` | TUI | 可分别启停的额度、上下文、子代理、技能卡片 | [README.md](plugins/opencode-quota-card-zh/README.md) |
-| `opencode-user-timeline-zh` | TUI | 用户消息节点时间线，支持滚轮浏览与点击定位 | [README.zh.md](plugins/opencode-user-timeline-zh/README.zh.md) |
-| `opencode-matt-workshop` | Server + TUI | Drafter、Foreman、Tinker、Workflow Skill 与模型预设（`/preset`、`/web-preset`） | [README.md](plugins/opencode-matt-workshop/README.md) |
-| `gpt-reset-credits` | Server | ChatGPT 重置卡查询与确认兑换 | [README.md](plugins/gpt-reset-credits/README.md) |
+| `mz-opencode-quota-zh` | Server + TUI | Provider 额度后台和独立命令（关闭卡片后仍工作） | [README.zh.md](plugins/opencode-quota-zh/README.zh.md) |
+| `mz-opencode-sidebar-host-zh` / `mz-opencode-session-data` | TUI | 排序／显隐宿主和独立共享会话统计 | [README.md](plugins/opencode-sidebar-host-zh/README.md) |
+| `mz-opencode-quota-card-zh` / `mz-opencode-session-overview-zh` / `mz-opencode-official-sidebar-zh` / `mz-opencode-subagent-card-zh` / `mz-opencode-skill-panel` | TUI | 可分别启停的额度、上下文、官方 MCP／待办、子代理、技能卡片 | [README.md](plugins/opencode-quota-card-zh/README.md) |
+| `mz-opencode-matt-workshop` | Server + TUI | Drafter、Foreman、Tinker、Workflow Skill 与模型预设（`/preset`、`/web-preset`） | [README.md](plugins/opencode-matt-workshop/README.md) |
+| `mz-gpt-reset-credits` | Server | ChatGPT 重置卡查询与确认兑换 | [README.md](plugins/gpt-reset-credits/README.md) |
 | `opencode-ssh-workshop` | Server + TUI | 七个 SSH 角色、远端文件与命令工具、设备档案和 `/ssh-devices` | [README.md](plugins/opencode-ssh-workshop/README.md) |
 
 ## 核心设计原则
@@ -51,7 +50,6 @@
 | OpenCode SubAgent Magazine | <https://github.com/Hotakus/opencode-subagent-magazine> | 增强侧边栏的子代理监控与 KV 持久化 |
 | opencode-enhanced-sidebar | <https://github.com/nt-cubic/opencode-enhanced-sidebar> | `opencode-enhanced-sidebar-zh` 的界面来源 |
 | opencode-plugins（`opencode-quota-extended`） | <https://github.com/arandevcode/opencode-plugins> | `opencode-quota-zh` 的额度卡片与 CLI 部分 |
-| opencode-user-timeline | <https://github.com/huahai0202/opencode-user-timeline> | `opencode-user-timeline-zh` 的用户消息节点面板 |
 | Matt Pocock Skills | <https://github.com/mattpocock/skills> | Workshop 的 Workflow Skill 来源 |
 | opencode-ssh-session | <https://github.com/PedroKlein/opencode-ssh-session> | `opencode-ssh-workshop` 的 SSH 会话实现来源；固定 v0.3.0，新增 V2 适配层 |
 | models.dev | <https://models.dev/> | API 标价估算的公开价格目录 |
@@ -74,7 +72,7 @@ bash install.sh                 # ↑↓ 移动、空格勾选、Enter 确认（
 bash install.sh --all           # 安装全部组与全部侧栏卡片；SSH 在版本不足时自动跳过
 bash install.sh --only workshop,sidebar
 bash install.sh --only workshop,ssh   # 工作流与 SSH 远程功能（2.0.31+）
-bash install.sh --only sidebar --cards timeline,skill   # 只装宿主与时间线／技能卡片
+bash install.sh --only sidebar --cards official,skill   # 只装宿主与官方替代／技能卡片
 ```
 
 Windows PowerShell：
@@ -88,12 +86,14 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 | 组 | 内容 | 说明 |
 | --- | --- | --- |
-| `workshop` | `opencode-matt-workshop` | 工作流：Drafter / Tinker / Foreman、四个 Worker、25 个 Workflow Skill、模型预设与网页编排台 |
+| `workshop` | `mz-opencode-matt-workshop` | 工作流：Drafter / Tinker / Foreman、四个 Worker、25 个 Workflow Skill、模型预设与网页编排台 |
 | `sidebar` | 宿主、额度后台、共享会话统计与可选五张卡片 | 侧栏与额度：一屏内分组勾选卡片 |
-| `alone` | `gpt-reset-credits` | 独立插件；需要 Python 3.10+ |
+| `alone` | `mz-gpt-reset-credits` | 独立插件；需要 Python 3.10+ |
 | `ssh` | `opencode-ssh-workshop` | SSH 远程工作：七个角色、设备管理与远端工具；依赖 `workshop` 组，显式选择要求 OpenCode 2.0.31+ |
 
-侧栏卡片与组件组在同一个彩色分组列表里选择：`↑↓` 移动、空格勾选、`Enter` 确认。勾选任意卡片会自动点亮「侧栏」并带上宿主 `opencode-sidebar-host-zh`、额度后台 `opencode-quota-zh` 与共享会话统计 `opencode-session-data`；`sessionOverview` 与 `subagents` 另带隐藏共享库 `opencode-enhanced-sidebar-zh`。取消「侧栏」会同时清空卡片。非交互安装用 `--cards timeline,skill` 指定（`--cards none` 只装侧栏基础），省略时默认全部卡片。
+侧栏卡片与组件组在同一个彩色分组列表里选择：`↑↓` 移动、空格勾选、`Enter` 确认。勾选任意卡片会自动点亮「侧栏」并带上宿主 `mz-opencode-sidebar-host-zh`、额度后台 `mz-opencode-quota-zh` 与共享会话统计 `mz-opencode-session-data`；`sessionOverview` 与 `subagents` 另带隐藏共享库 `mz-opencode-enhanced-sidebar-zh`。取消「侧栏」会同时清空卡片。非交互安装用 `--cards official,skill` 指定（`--cards none` 只装侧栏基础），省略时默认全部卡片。
+
+`--cards official` 安装官方 MCP／待办替代卡，并在 `cli.json` 写入对应原生卡片禁用指令。需要切回 OpenCode 原生块时，重新运行安装器或手动调整 `cli.json` 的 `plugins` 指令；`/sidebar_setting` 不再提供“官方”页。
 
 `workshop`、`sidebar`、`alone` 三组可任意组合；`ssh` 组依赖 `workshop`，需同时选择，单独选择 `ssh` 会报错。侧栏基础随 `sidebar` 组安装，勾选卡片只额外补对应插件。
 `/quota` 命令随侧栏基础安装，不勾选任何卡片也可用。
@@ -107,17 +107,15 @@ Set-ExecutionPolicy -Scope Process Bypass
 > OpenCode v2 会重载受监视的配置与插件；未受监视的本地依赖变更后请重启服务。
 > 升级自聚合侧栏时，必须在 `cli.json` 删除 `opencode-enhanced-sidebar-zh` 条目再加入新宿主和五张卡片；不能同时启用两套展示。安装器会自动补充缺失条目，但不会自动删除旧条目。
 
-新宿主的跨插件 JSX 注册通过同一 TUI 进程内的自有版本化接合处实现，并非 OpenCode 官方保证的跨插件 API；按 OpenCode 2.0.18 验证，升级后如遇异常请见排障文档。接合处契约与迁移注意见 [`opencode-sidebar-host-zh`](plugins/opencode-sidebar-host-zh/README.md) 与 [`opencode-quota-card-zh`](plugins/opencode-quota-card-zh/README.md)。
+新宿主的跨插件 JSX 注册通过同一 TUI 进程内的自有版本化接合处实现，并非 OpenCode 官方保证的跨插件 API；按 OpenCode 2.0.18 验证，升级后如遇异常请查看各插件 README 或 `/sidebar-host-status` 诊断。接合处契约与迁移注意见 [`opencode-sidebar-host-zh`](plugins/opencode-sidebar-host-zh/README.md) 与 [`opencode-quota-card-zh`](plugins/opencode-quota-card-zh/README.md)。
 
-侧栏排列以全局 `cli.json` 中唯一宿主条目的 `options.sidebarCards` 为准：`order` 为稳定卡片 ID 数组（如 `sessionOverview`、`timeline`、`quota`、`subagents`、`skill`），`hidden` 为隐藏 ID 数组。统一窗口与直接命令写回同一文件；失败时只读降级并给出手动片段，不另存排序。改过的文件属于用户自定义，重装默认保留，不会重置顺序。旧 storage 仅可显式导入，不能覆盖已有文件设置。第三方接入见 [对接指南](plugins/opencode-sidebar-host-zh/INTEGRATION.md)，不提供任意插件自动适配。
-
-用户节点卡片（`timeline`）默认位于上下文之后、子代理之前，显示 8 行，可在 `/sidebar-cards` 调整行数与浏览方式；标题行可折叠。它不再注册 `Alt+U` / `/nodes`，显隐统一由 `/sidebar-cards` 或 `/sidebar-host-show|hide timeline` 管理。点击节点复用宿主导航命令定位，未加载的历史消息会先显示定位遮罩。
+侧栏排列以全局 `cli.json` 中唯一宿主条目的 `options.sidebarCards` 为准：`order` 为稳定卡片 ID 数组（如 `sessionOverview`、`official.mcp`、`official.todo`、`quota`、`subagents`、`skill`），`hidden` 为隐藏 ID 数组。统一窗口与直接命令写回同一文件；失败时只读降级并给出手动片段，不另存排序。改过的文件属于用户自定义，重装默认保留，不会重置顺序。旧版排序可通过 `/sidebar-host-import` 显式迁移，不会覆盖已有文件设置。第三方接入见 [对接指南](plugins/opencode-sidebar-host-zh/INTEGRATION.md)，不提供任意插件自动适配。
 
 ### 统一展示控制窗口
 
-`/sidebar-cards` 是本套卡片的统一入口：排列、显隐、整体进度条样式、单卡覆盖，以及五张卡片各自适用的展示选项都在同一窗口按页管理；窗口与卡片统一主题、标题、间距与中文对齐，但各卡片保留适合自身内容的布局。编辑即时预览，显式保存才持久化；放弃恢复对应页已保存状态；有未保存修改时关闭或切页会要求保存／放弃／继续编辑，不静默丢失。保存失败保留草稿并明确报错，成功以重新读取文件后的结果为准。宿主偏好与侧栏形状偏好写入上述宿主条目，技能私有选项写入技能条目，均保留其他插件条目与注释，检测到外部修改时提示冲突、不静默覆盖；上下文展开状态、子代理排序／条数／保留期限继续由各自插件的会话存储拥有，统一窗口只经各所有者已有的读写能力保存，不建立第二份存储。
+`/sidebar_setting` 是本套卡片的统一入口：排列、显隐、整体进度条样式、单卡覆盖，以及各卡片适用的展示选项都在同一窗口按页管理；窗口改为 Quota 风格的顶栏分组与左侧页面导航，各卡片保留适合自身内容的布局。编辑即时预览，显式保存才持久化；放弃恢复对应页已保存状态；切页保留草稿，关闭时要求保存／放弃／继续编辑，不静默丢失。保存失败保留草稿并明确报错，成功以重新读取文件后的结果为准。宿主偏好与侧栏形状偏好写入上述宿主条目，技能私有选项写入技能条目，均保留其他插件条目与注释，检测到外部修改时提示冲突、不静默覆盖；上下文展开状态、子代理排序／条数／保留期限继续由各自插件的会话存储拥有，统一窗口只经各所有者已有的读写能力保存，不建立第二份存储。
 
-`/sidebar-host-show|hide|up|down <卡片ID>` 等直接命令保持即时保存语义，与窗口草稿是两套交互。本包不承诺跨窗口热同步：其他窗口未同步时重启其 TUI，或重新打开 `/sidebar-cards` 重新读取。
+`/sidebar-host-show|hide|up|down <卡片ID>` 等直接命令保持即时保存语义，与窗口草稿是两套交互。本包不承诺跨窗口热同步：其他窗口未同步时重启其 TUI，或重新打开 `/sidebar_setting` 重新读取。
 
 进度条形状可选 `blocks`、`shades`、`line`、`squares`、`dots`、`none`（`none` 只去掉图形，数值仍显示）。优先级为明确的单卡覆盖 > 明确的整体样式 > 卡片原有设置或默认形状，界面标明继承来源；首次使用不批量重写旧配置。该样式只作用于本套侧栏，不改变 `/quota` 报表、状态栏、Home footer 或通知；额度条仍表示剩余比例，上下文条仍表示已用比例，子代理和技能没有虚构进度。
 
@@ -142,6 +140,16 @@ Set-ExecutionPolicy -Scope Process Bypass
 4. 减少组件组或卡片时，bundle 保留未选插件文件；已有配置不会自动删除条目，需要停用请从 `opencode.jsonc` / `cli.json` 的 `plugins` 数组删除对应条目。
 5. 重启 OpenCode。
 
+### 已移除的用户节点卡片
+
+本版本已移除 `opencode-user-timeline-zh`（官方侧栏已提供同类能力）。从旧版本升级时请手动清理：
+
+1. 在 `cli.json` 的 `plugins` 数组删除 `opencode-user-timeline-zh` 条目。
+2. 在同一个 `cli.json` 的 `sidebarCards.order` 中删除 `"timeline"`。
+3. 删除目录 `~/.config/opencode/opencode-zh-bundle/plugins/opencode-user-timeline-zh/`。
+
+不清理时旧条目会指向已不存在的包，可能导致启动时报插件加载失败。
+
 ## 常用命令
 
 | 命令 | 用途 |
@@ -150,14 +158,15 @@ Set-ExecutionPolicy -Scope Process Bypass
 | `/quota_usage` | 用量视图；可带范围 today、24h、7d、30d、90d、all、session、between YYYY-MM-DD YYYY-MM-DD |
 | `/quota_settings` | v6 设置页：进度条样式、参考线、倒计时格式、额度行名称／显隐／顺序、Provider 顺序；草稿可预览、保存或放弃 |
 | `/quota_status` | 诊断认证、Provider、价格快照来源与未定价模型、维护公告；价格刷新入口在用量页 |
-| `/sidebar-cards` | 统一展示控制窗口：排列／显隐、整体进度条样式与单卡覆盖、各卡片展示选项；按页草稿、显式保存（不等于禁用插件） |
+| `/sidebar_setting` | 统一展示控制窗口：排列／显隐、整体进度条样式与单卡覆盖、各卡片展示选项；按页草稿、显式保存（不等于禁用插件） |
 | `/sidebar-host-show` `hide` `up` `down` `<卡片ID>` | 直接命令：即时保存顺序／显隐，与统一窗口的按页草稿是两套语义 |
-| `/sidebar-host-import` `/sidebar-host-status` | 显式导入旧设置／查看文件配置与注册诊断 |
+| `/sidebar-host-import` `/sidebar-host-status` | 迁移旧版排序（仅无现有配置时）／查看文件配置与注册诊断 |
+| `/preset` `/web-preset` | 模型预设的选择／网页编辑 |
 | `/tokens_today` `/tokens_weekly` `/tokens_monthly` `/tokens_all` `/tokens_session` | 上游遗留别名，默认不列出，映射到 `/quota_usage` 对应范围；可在 `/quota_status` 开启 |
 | `/gpt-reset-credits` | 查询 ChatGPT 重置卡；带“兑换”参数表示确认兑换 |
 | `/ssh-devices` | SSH 设备档案管理与连接入口；需安装 `ssh` 组并加载其 TUI 插件 |
 
-`/quota_settings` 的形状设置作用于 Quota 各展示位置；本套侧栏专属的整体进度条样式与单卡覆盖只在 `/sidebar-cards` 调整，两者互不改写。
+`/quota_settings` 的形状设置作用于 Quota 各展示位置；本套侧栏专属的整体进度条样式与单卡覆盖只在 `/sidebar_setting` 调整，两者互不改写。
 
 Workshop（`workshop` 组）把上游 Matt Pocock Skills `v1.2.3` 的 25 个 Promoted Skills 适配为 OpenCode Skill：普通技能按需由模型发现，user-only 技能不向模型主动展示，并开放用户侧原生技能菜单入口；不注册自定义命令执行器。TDD、独立完整 review、多方案设计、spec / tickets 等重量级工作流按约定只在明确要求时启动。这是提示词层面的行为约定，不是硬权限；隐藏发现也不禁止已知 ID 的加载。角色说明见 [opencode-matt-workshop](plugins/opencode-matt-workshop/README.md)。
 
@@ -185,7 +194,7 @@ Workshop（`workshop` 组）把上游 Matt Pocock Skills `v1.2.3` 的 25 个 Pro
 1. 确认使用支持 v2 的 OpenCode，且使用 `cli.json` 而非旧 `tui.json(c)`。
 2. 运行 `/quota_status` 检查 Provider、价格快照来源与未定价模型。
 3. Token 报告为空时，先启动 OpenCode 生成 `opencode.db`，再运行一个有模型用量的会话。
-4. 常见症状与解决方案见 [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md)。
+4. 各插件 README 与 `/sidebar-host-status` 提供当前配置和注册诊断。
 5. SSH 提示权限接口缺失时，确认运行时提供 `permission.assert`；SSH 要求 OpenCode 2.0.31+，不为 2.0.28 降级授权。其他已知问题见 [SSH 插件说明](plugins/opencode-ssh-workshop/README.md)。
 
 ## 卸载
@@ -204,9 +213,9 @@ Workshop（`workshop` 组）把上游 Matt Pocock Skills `v1.2.3` 的 25 个 Pro
 
 当前版本 **1.0.0**，与 `package.json` 及各插件 `package.json` 的 `version` 字段一致；root README 徽章随该版本号更新。
 
-- 公开文档只覆盖用法与核心设计原则；内部设计与讨论记录不随安装包分发，安装后可用的文档见 bundle 的 `docs/TROUBLESHOOTING.md`。按已选组件组，对应的插件目录与说明文档才会出现在 bundle 中。
+- 公开文档只覆盖用法与核心设计原则；内部设计与讨论记录不随安装包分发，按已选组件组，对应的插件目录与说明文档才会出现在 bundle 中。
 - 新增可选 `ssh` 组，依赖 `workshop`，通过独立插件提供七个 SSH 角色与远端工具；原有默认 Agent 仍为 `tinker`。
-- OpenCode 兼容性以实际运行结果为准；升级 OpenCode 后如遇异常，先查排障文档。
+- OpenCode 兼容性以实际运行结果为准；升级 OpenCode 后如遇异常，先查各插件 README 或 `/sidebar-host-status`。
 
 ## 许可证与声明
 

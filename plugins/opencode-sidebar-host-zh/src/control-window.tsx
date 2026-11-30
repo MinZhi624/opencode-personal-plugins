@@ -1,5 +1,5 @@
 /**
- * /sidebar-cards 统一窗口：卡片排列显隐、布局、颜色、快捷入口，以及各卡片经
+ * /sidebar_setting 统一窗口：卡片排列显隐、布局、颜色、快捷入口，以及各卡片经
  * card-controls 提供的自有设置。
  *
  * 定位与边界：
@@ -12,14 +12,17 @@
  *   sameSidebarCards(current, baseline) 比对**原始基线**，文件被其他窗口或
  *   /sidebar-host-* 命令改过就拒绝写入，绝不覆盖外部修改；
  * - 卡片自己的设置由 owner 保存（save(values, baseline)），随后 read() 读回确认；
- * - 按页保存：dirty 时关闭／切页先问「保存／放弃／继续」，保存失败保留草稿。
+ * - 整体保存：各页草稿独立保留，切页不打断；关闭或打开其他编辑器时统一询问
+ *   「保存全部／放弃全部／继续」，保存失败保留草稿。
+ * - 官方块来源属于安装级选择，不在本窗口内切换；这里只保留日常展示偏好。
  */
 /** @jsxImportSource @opentui/solid */
 import "@opentui/solid/preload"
 import type { Context } from "@opencode/plugin/tui/context"
+import { InputRenderable, TextareaRenderable } from "@opentui/core"
 import type { BoxRenderable, Renderable, ScrollBoxRenderable } from "@opentui/core"
 import type { JSX } from "@opentui/solid"
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import {
   changeSidebarCard,
   completeSidebarCards,
@@ -27,13 +30,12 @@ import {
   sameSidebarCards,
   sameSidebarShortcuts,
   shortcutsOf,
-  SIDEBAR_LAYOUT_LIMITS,
   SIDEBAR_SHORTCUT_CATEGORY_KEYS,
   type SidebarCardSettings,
   type SidebarLayoutNumberField,
 } from "./host-settings.ts"
 import { sameCardControlValues, setCardControlPreview, useCardControls } from "./card-controls.ts"
-import type { CardControlField, CardControls, CardControlPreset, CardControlValue, CardControlValues } from "./card-controls.ts"
+import type { CardControlField, CardControls, CardControlValue, CardControlValues } from "./card-controls.ts"
 import {
   isSidebarColor,
   SIDEBAR_COLOR_ROLES,
@@ -59,7 +61,6 @@ import {
 import {
   BAR_WIDTH_CHOICES,
   BAR_WIDTH_VALUES,
-  COLOR_PRESETS,
   COLOR_ROLE_TITLES,
   colorTitle,
   dividerTitle,
@@ -69,11 +70,9 @@ import {
   LAYOUT_NUMBER_FIELDS,
   patchColorRole,
   patchLayoutField,
-  QUOTA_STYLE_PRESET,
   widthTitle,
 } from "./ui/appearance-fields.ts"
 import {
-  ONLY_MAIN_ENTRY_PRESET,
   SHORTCUT_CATEGORY_DESCRIPTIONS,
   SHORTCUT_CATEGORY_TITLES,
   SHORTCUT_CHANNEL_KEYS,
@@ -82,13 +81,14 @@ import {
   type ShortcutChannelKey,
 } from "./ui/shortcut-fields.ts"
 import { OptionRow, type OptionLine } from "./ui/option-row.tsx"
-import { PageStrip, Rail, railRoomOf } from "./ui/rail.tsx"
+import { PageStrip, Rail, railRoomOfWidth } from "./ui/rail.tsx"
+import { columnsOf } from "./ui/text.ts"
 import type { ControlWindowHost, SaveResult, WindowTheme } from "./ui/types.ts"
 
 /** keymap 分组名（键盘帮助里显示）。 */
-const KEYS = "侧栏卡片窗口"
+const KEYS = "侧栏设置"
 /** 窗口标题。 */
-const TITLE = "侧栏卡片"
+const TITLE = "侧栏设置"
 /** 窗口默认高度（量到会话列之前先用它兜底，避免无限撑高）。 */
 const DEFAULT_ROOM = 16
 /** 高度下限：短终端也不把消息框挤没。上限不封顶——与 Quota 窗口一致，随屏幕伸展。 */
@@ -109,10 +109,18 @@ export interface ControlWindow {
 type Zone = "rail" | "body"
 /** 页面种类：卡片（排列显隐）、布局、颜色、快捷入口，以及各 provider 的卡片设置页。 */
 type PageKind = "arrangement" | "layout" | "colors" | "shortcuts" | "control"
+/** 顶栏分组：与 Quota 窗口一样，先分组，再在左侧选页。 */
+type PageGroup = "sidebar" | "appearance" | "entry"
+const PAGE_GROUPS: readonly { readonly id: PageGroup; readonly title: string }[] = [
+  { id: "sidebar", title: "侧栏" },
+  { id: "appearance", title: "外观" },
+  { id: "entry", title: "入口" },
+]
 
 interface ControlPage {
   readonly id: string
   readonly kind: PageKind
+  readonly group: PageGroup
   readonly title: string
   /** control 页对应的卡片 id（= CardControls.id）。 */
   readonly cardID?: string
@@ -149,8 +157,6 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   /** 快捷入口草稿：一份 SidebarShortcuts（undefined 类别＝缺省显示），无实时预览，保存后生效。 */
   const [shortcuts, setShortcuts] = createSignal<SidebarShortcuts>({})
   const [shortcutsDirty, setShortcutsDirty] = createSignal(false)
-  /** 颜色预设行的光标（整体与每卡覆盖行共用）。 */
-  const [colorPreset, setColorPreset] = createSignal(0)
   const [busy, setBusy] = createSignal(false)
   const [providerState, setProviderState] = createSignal<Map<string, ProviderPageState>>(new Map())
   /** 窗口盒与滚动框：由 Window 组件的 ref 赋值，关闭／滚动时用。 */
@@ -202,10 +208,10 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
 
   function pages(): ControlPage[] {
     const list: ControlPage[] = [
-      { id: "arrangement", kind: "arrangement", title: "卡片" },
-      { id: "layout", kind: "layout", title: "布局" },
-      { id: "colors", kind: "colors", title: "颜色" },
-      { id: "shortcuts", kind: "shortcuts", title: "快捷入口" },
+      { id: "arrangement", kind: "arrangement", group: "sidebar", title: "卡片" },
+      { id: "layout", kind: "layout", group: "appearance", title: "布局" },
+      { id: "colors", kind: "colors", group: "appearance", title: "颜色" },
+      { id: "shortcuts", kind: "shortcuts", group: "entry", title: "快捷入口" },
     ]
     const current = host.fullSettings()
     for (const id of knownControls()) {
@@ -218,6 +224,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       list.push({
         id: `control:${id}`,
         kind: "control",
+        group: "sidebar",
         title: controls?.title ?? host.labelFor(id),
         cardID: id,
         marker,
@@ -231,8 +238,16 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     return pages().find((item) => item.id === page()) ?? pages()[0]!
   }
 
+  function currentGroup(): PageGroup {
+    return currentPage().group
+  }
+
+  function groupPages(group: PageGroup): ControlPage[] {
+    return pages().filter((item) => item.group === group)
+  }
+
   function railItems(): { key: string; label: string }[] {
-    return pages().map((item) => ({ key: item.id, label: item.title }))
+    return groupPages(currentGroup()).map((item) => ({ key: item.id, label: item.title }))
   }
 
   function pageDirty(id: string): boolean {
@@ -243,6 +258,30 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     if (id === "shortcuts") return shortcutsDirty()
     const state = providerState().get(id.slice("control:".length))
     return state?.dirty ?? false
+  }
+
+  /** 一个保存单元：外观两页共用一份草稿，只算一次。 */
+  type SaveUnit = "arrangement" | "appearance" | "shortcuts" | `control:${string}`
+  const dirtyUnits = createMemo<SaveUnit[]>(() => {
+    const units: SaveUnit[] = []
+    if (cardsDirty()) units.push("arrangement")
+    if (appearanceDirty()) units.push("appearance")
+    if (shortcutsDirty()) units.push("shortcuts")
+    for (const [id, state] of providerState()) if (state.dirty) units.push(`control:${id}`)
+    return units
+  })
+  const anyDirty = createMemo(() => dirtyUnits().length > 0)
+  function unitPageID(unit: SaveUnit): string {
+    return unit === "appearance" ? "layout" : unit
+  }
+  function unitTitle(unit: SaveUnit): string {
+    return pages().find((item) => item.id === unitPageID(unit))?.title ?? unit
+  }
+  function unitGone(unit: SaveUnit): boolean {
+    return pages().find((item) => item.id === unitPageID(unit))?.gone === true
+  }
+  function discardUnits(units: readonly SaveUnit[]): void {
+    for (const unit of units) discardPage(unitPageID(unit))
   }
 
   // ---------------------------------------------------------------- 排列页
@@ -270,36 +309,19 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
 
   function arrangementLines(): OptionLine[] {
     const current = host.fullSettings()
-    const lines: OptionLine[] = current.order.map((id, index) => {
+    return current.order.map((id, index) => {
       const hidden = current.hidden.includes(id)
       const loaded = isLoaded(id)
       return {
         id: `card:${id}`,
         title: host.labelFor(id),
-        value: () => `${index + 1} · ${hidden ? "已隐藏" : loaded ? "显示中" : "未加载"}`,
-        tone: hidden ? ("warning" as const) : loaded ? ("success" as const) : ("muted" as const),
-        note: () => (hidden ? "已隐藏" : loaded ? undefined : "未加载"),
+        tick: !hidden,
+        value: () => `第 ${index + 1} 位`,
+        note: () => (loaded ? undefined : "未启用"),
         cycle: (delta: number) => moveCard(id, delta),
         run: () => toggleCard(id),
       }
     })
-    const file = host.fileState()
-    lines.push({
-      id: "action:import",
-      group: "操作",
-      title: "导入旧设置",
-      value: () => "▸",
-      run: () => void runImportAction(),
-      note: () => (file.configured ? "已有配置，不覆盖" : "预览后导入"),
-    })
-    lines.push({
-      id: "action:reread",
-      title: "重新读取",
-      value: () => "▸",
-      run: () => void rereadAction(),
-      note: () => "外部改动后刷新基线",
-    })
-    return lines
   }
 
   // ---------------------------------------------------------------- 布局页
@@ -388,36 +410,13 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     return loadedCards([...new Set([...SHAPE_CARD_IDS, ...WIDTH_CARD_IDS, ...LAYOUT_CARD_IDS, ...COLOR_CARD_IDS])])
   }
 
-  /** 其他卡片已保存的覆盖偏好：保留在草稿里（schema 不丢），但不展示无效控件。 */
-  function preservedOverrides(draft: SidebarAppearance): string[] {
-    const ids = new Set<string>()
-    for (const record of [draft.bars, draft.barWidths, draft.cardLayout, draft.cardColors]) {
-      for (const id of Object.keys(record ?? {})) ids.add(id)
-    }
-    return [...ids].filter((id) => !overrideIDs().includes(id))
-  }
-
-  /** 单卡布局字段的来源：卡片覆盖 › 整体 › 未设置。 */
+  /** 单卡布局字段的来源：单卡 › 整体 › 默认。 */
   function layoutNote(entry: SidebarLayout | undefined, field: SidebarLayoutNumberField | "divider"): string {
     const own = field === "divider" ? entry?.divider : entry?.[field]
-    if (own !== undefined) return "卡片覆盖"
+    if (own !== undefined) return "单卡"
     const shared = appearance().layout
     const base = field === "divider" ? shared?.divider : shared?.[field]
     return base !== undefined ? "整体" : ""
-  }
-
-  function applyQuotaPreset(): void {
-    if (blocked()) return
-    const draft = appearance()
-    commitAppearance({
-      ...draft,
-      bar: QUOTA_STYLE_PRESET.bar,
-      barWidth: QUOTA_STYLE_PRESET.barWidth,
-      layout: { ...QUOTA_STYLE_PRESET.layout },
-      // 颜色清空＝跟随主题；单卡颜色偏好一并清空。
-      colors: undefined,
-      cardColors: undefined,
-    })
   }
 
   function layoutLines(): OptionLine[] {
@@ -425,27 +424,19 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     const draftSettings: SidebarCardSettings = { order: [], hidden: [], ...appearanceOf(draft) }
     const lines: OptionLine[] = [
       {
-        id: "layout:preset",
-        group: "预设",
-        title: "Quota 风格",
-        value: () => "▸",
-        run: () => applyQuotaPreset(),
-        note: () => "细线 · 间距 1 · 行名 12 · 分隔线",
-      },
-      {
         id: "layout:bar",
         group: "整体",
         title: "进度条形状",
         value: () => shapeTitle(draft.bar, UNSET_TITLE),
         cycle: (delta: number) => cycleBar(delta),
-        note: () => "额度／上下文；none 只隐藏图形",
+        note: () => "无只隐藏图形，数字保留",
       },
       {
         id: "layout:barWidth",
         title: "进度条宽度",
         value: () => widthTitle(draft.barWidth, UNSET_TITLE),
         cycle: (delta: number) => cycleBarWidth(delta),
-        note: () => "固定列数或填满；额度宽度见额度设置",
+        note: () => "固定列数或填满",
       },
     ]
     for (const field of LAYOUT_NUMBER_FIELDS) {
@@ -454,8 +445,6 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
         title: field.title,
         value: () => layoutFieldTitle(field.key, draft.layout?.[field.key], UNSET_TITLE),
         cycle: (delta: number) => cycleLayout(field.key, delta),
-        note: () =>
-          `${SIDEBAR_LAYOUT_LIMITS[field.key].min} – ${SIDEBAR_LAYOUT_LIMITS[field.key].max} ${field.unit}`,
       })
     }
     lines.push({
@@ -463,7 +452,6 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       title: "标题分隔线",
       value: () => dividerTitle(draft.layout?.divider, UNSET_TITLE),
       cycle: (delta: number) => cycleLayout("divider", delta),
-      note: () => "标题下方",
     })
     for (const id of overrideIDs()) {
       const withShape = SHAPE_CARD_IDS.includes(id)
@@ -471,13 +459,13 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       const withLayout = LAYOUT_CARD_IDS.includes(id)
       let first = true
       const group = () => {
-        const value = first ? `卡片覆盖 · ${host.labelFor(id)}` : undefined
+        const value = first ? `单卡 · ${host.labelFor(id)}` : undefined
         first = false
         return value
       }
       if (withShape) {
         const resolvedBar = resolveSidebarBar(draftSettings, id)
-        const barSource = resolvedBar.source === "card-override" ? "卡片覆盖" : resolvedBar.source === "shared" ? "整体" : "卡片自身"
+        const barSource = resolvedBar.source === "card-override" ? "单卡" : resolvedBar.source === "shared" ? "整体" : "默认"
         lines.push({
           id: `layout:bars:${id}`,
           group: group(),
@@ -495,7 +483,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
           title: "进度条宽度",
           value: () => widthTitle(width, INHERIT_TITLE),
           cycle: (delta: number) => cycleBarWidths(id, delta),
-          note: () => (width !== undefined ? "卡片覆盖" : draft.barWidth !== undefined ? "整体" : "卡片自身"),
+          note: () => (width !== undefined ? "单卡" : draft.barWidth !== undefined ? "整体" : "默认"),
         })
       }
       if (withLayout) {
@@ -525,37 +513,15 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
         lines.push({
           id: "layout:quota:note",
           info: true,
-          title: "其余项见额度设置。",
+          title: "额度宽度与颜色在额度窗口中设置。",
           value: () => "",
         })
       }
     }
-    const preserved = preservedOverrides(draft)
-    lines.push({
-      id: "layout:info",
-      info: true,
-      title: `优先级：覆盖 › 整体 › 卡片自身。${preserved.length > 0 ? ` 已保留其他偏好：${preserved.join("、")}。` : ""}`,
-      value: () => "",
-    })
     return lines
   }
 
   // ---------------------------------------------------------------- 颜色页
-
-  function applyColorPreset(index: number, cardID?: string): void {
-    if (blocked()) return
-    const preset = COLOR_PRESETS[index] ?? COLOR_PRESETS[0]!
-    const draft = appearance()
-    if (cardID === undefined) commitAppearance({ ...draft, colors: { ...preset.colors } })
-    else commitAppearance({ ...draft, cardColors: withCardValue(draft.cardColors, cardID, { ...preset.colors }) })
-  }
-
-  function cycleColorPreset(delta: number, cardID?: string): void {
-    if (blocked()) return
-    const index = stepChoice([0, 1, 2], colorPreset(), delta)
-    setColorPreset(index)
-    applyColorPreset(index, cardID)
-  }
 
   function setSharedColor(role: SidebarColorRole, value: string | undefined): void {
     const draft = appearance()
@@ -567,7 +533,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     commitAppearance({ ...draft, cardColors: withCardValue(draft.cardColors, id, patchColorRole(ownCardValue(draft.cardColors, id), role, value)) })
   }
 
-  /** 自定义颜色输入：只认 #RGB／#RRGGBB，非法明确报错并保持原值，绝不钳制。 */
+  /** 自定义颜色输入：只认 #RGB／#RRGGBB，非法明确报错并保持原值。 */
   async function promptColor(role: SidebarColorRole, cardID?: string): Promise<void> {
     if (blocked()) return
     const draft = appearance()
@@ -578,18 +544,19 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     try {
       answer = await context.ui.dialog.prompt({
         title: `${COLOR_ROLE_TITLES[role]}颜色`,
-        description: "输入 #RGB 或 #RRGGBB；取消保持",
+        description: "输入 #RGB 或 #RRGGBB",
         value: entry?.[role] ?? "",
       })
     } finally {
       setConfirming(false)
+      focusWindow()
     }
     // 窗口已换代：这次回答不属于当前窗口，什么都不改。
     if (started !== generation) return
     if (answer === undefined) return
     const text = answer.trim()
     if (!isSidebarColor(text)) {
-      toast("error", `「${text}」不是合法颜色（#RGB 或 #RRGGBB），已保持原值`)
+      toast("error", `颜色格式应为 #RGB 或 #RRGGBB`)
       return
     }
     if (cardID === undefined) setSharedColor(role, text)
@@ -598,17 +565,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
 
   function colorsLines(): OptionLine[] {
     const draft = appearance()
-    const lines: OptionLine[] = [
-      {
-        id: "colors:preset",
-        group: "预设",
-        title: "颜色预设",
-        value: () => COLOR_PRESETS[colorPreset()]!.title,
-        cycle: (delta: number) => cycleColorPreset(delta),
-        run: () => applyColorPreset(colorPreset()),
-        note: () => "整套写入草稿",
-      },
-    ]
+    const lines: OptionLine[] = []
     let grouped = false
     for (const role of SIDEBAR_COLOR_ROLES) {
       lines.push({
@@ -627,18 +584,11 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     }
     for (const id of loadedCards(COLOR_CARD_IDS)) {
       const entry = ownCardValue(draft.cardColors, id)
-      lines.push({
-        id: `colors:card:${id}:preset`,
-        group: `卡片覆盖 · ${host.labelFor(id)}`,
-        title: "颜色预设",
-        value: () => COLOR_PRESETS[colorPreset()]!.title,
-        cycle: (delta: number) => cycleColorPreset(delta, id),
-        run: () => applyColorPreset(colorPreset(), id),
-        note: () => "整套写入此卡",
-      })
+      let first = true
       for (const role of COLOR_ROLES_BY_CARD[id] ?? SIDEBAR_COLOR_ROLES) {
         lines.push({
           id: `colors:card:${id}:${role}`,
+          group: first ? `单卡 · ${host.labelFor(id)}` : undefined,
           title: COLOR_ROLE_TITLES[role],
           value: () => colorTitle(entry?.[role], INHERIT_TITLE),
           cycle: (delta: number) => {
@@ -647,14 +597,9 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
           },
           run: () => void promptColor(role, id),
         })
+        first = false
       }
     }
-    lines.push({
-      id: "colors:info",
-      info: true,
-      title: "← 跟随主题 · → 输入颜色；额度颜色见额度设置",
-      value: () => "",
-    })
     return lines
   }
 
@@ -682,24 +627,9 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     commitShortcuts(shortcutsOf({ order: [], hidden: [], shortcuts: next }))
   }
 
-  function applyOnlyMainPreset(): void {
-    if (blocked()) return
-    commitShortcuts(shortcutsOf({ order: [], hidden: [], shortcuts: ONLY_MAIN_ENTRY_PRESET }))
-  }
-
   function shortcutsLines(): OptionLine[] {
     const draft = shortcuts()
-    const lines: OptionLine[] = [
-      {
-        id: "shortcuts:preset",
-        group: "预设",
-        title: "仅主入口",
-        value: () => "▸",
-        run: () => applyOnlyMainPreset(),
-        note: () => "关闭三类附属入口",
-      },
-      { id: "shortcuts:info", info: true, title: "主入口常显；以下为附属入口。", value: () => "" },
-    ]
+    const lines: OptionLine[] = []
     for (const key of SIDEBAR_SHORTCUT_CATEGORY_KEYS) {
       let first = true
       for (const channel of SHORTCUT_CHANNEL_KEYS) {
@@ -707,20 +637,14 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
           id: `shortcuts:${key}:${channel}`,
           group: first ? SHORTCUT_CATEGORY_TITLES[key] : undefined,
           title: SHORTCUT_CHANNEL_TITLES[channel],
-          value: () => (draft[key]?.[channel] === false ? "关" : "开"),
-          cycle: () => toggleShortcut(key, channel),
+          tick: draft[key]?.[channel] !== false,
+          value: () => "",
           run: () => toggleShortcut(key, channel),
           note: () => (first ? SHORTCUT_CATEGORY_DESCRIPTIONS[key] : undefined),
         })
         first = false
       }
     }
-    lines.push({
-      id: "shortcuts:note",
-      info: true,
-      title: "关闭后不再注册；保存后生效。",
-      value: () => "",
-    })
     return lines
   }
 
@@ -764,16 +688,6 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     return String(value)
   }
 
-  function fieldNote(field: CardControlField, value: CardControlValue | undefined): string {
-    if (field.choices.length > 0 && !field.choices.some((item) => item.value === value)) {
-      return "当前值为自定义值（不受建议项限制）"
-    }
-    if (field.min !== undefined || field.max !== undefined) {
-      return `范围 ${field.min ?? "-∞"} – ${field.max ?? "+∞"}`
-    }
-    return ""
-  }
-
   function cycleField(controls: CardControls, field: CardControlField, delta: number): void {
     if (blocked()) return
     const state = providerState().get(controls.id)
@@ -797,15 +711,10 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     setCardControlPreview(controls.id, dirty ? draft : undefined, previewOwner)
   }
 
-  /** 命名预设：整份写进本页草稿并按基线重算脏，同时刷新预览；保存仍走 owner 的 save。 */
-  function applyPreset(controls: CardControls, preset: CardControlPreset): void {
-    if (blocked()) return
-    const state = providerState().get(controls.id)
-    if (!state?.draft) return
-    const draft: CardControlValues = { ...state.draft, ...preset.values }
-    const dirty = !sameCardControlValues(draft, state.baseline ?? {})
-    patchProvider(controls.id, { draft, dirty })
-    setCardControlPreview(controls.id, dirty ? draft : undefined, previewOwner)
+  /** 纯开关字段：标题里用 [x]，不再占一列显示“开/关”。 */
+  function booleanField(field: CardControlField, value: CardControlValue | undefined): boolean {
+    if (typeof value === "boolean") return field.choices.length <= 2
+    return field.choices.length > 0 && field.choices.every((item) => typeof item.value === "boolean")
   }
 
   function controlLines(controls: CardControls): OptionLine[] {
@@ -816,42 +725,42 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     if (state.status === "error") {
       return [
         { id: "error", info: true, warning: true, title: `读取失败：${state.error ?? "未知错误"}`, value: () => "" },
-        { id: "retry", action: true, title: "重新读取", value: () => "", run: () => void readProvider(controls.id) },
+        { id: "retry", action: true, title: "重试", value: () => "", run: () => void readProvider(controls.id) },
       ]
     }
-    const lines: OptionLine[] = controls.fields.map((field) => {
+    const lines: OptionLine[] = []
+    let lastGroup: string | undefined
+    for (const field of controls.fields) {
       const value = state.draft?.[field.key]
-      const note = fieldNote(field, value)
-      return {
-        id: `field:${field.key}`,
-        title: field.title,
-        value: () => displayValue(field, value),
-        // 提供方自带的字段说明并入行下注释（范围／口径与字段行同显示）。
-        note: () => (field.description ? (note ? `${note}；${field.description}` : field.description) : note),
-        cycle: (delta: number) => cycleField(controls, field, delta),
-        // 有界数值字段：enter 输入自定义值；其余行 enter 仍向前循环建议值。
-        run: boundedNumber(field, value) ? () => void promptField(controls, field) : undefined,
-      }
-    })
-    const presets = controls.presets ?? []
-    for (const [index, preset] of presets.entries()) {
+      const tick = booleanField(field, value)
       lines.push({
-        id: `preset:${index}`,
-        group: index === 0 ? (controls.fields.length > 0 ? "预设" : undefined) : undefined,
-        title: preset.title,
-        value: () => "▸",
-        run: () => applyPreset(controls, preset),
-        note: () => preset.description,
+        id: `field:${field.key}`,
+        group: field.group !== lastGroup ? field.group : undefined,
+        title: field.title,
+        tick: tick ? value === true : undefined,
+        value: () => (tick ? "" : displayValue(field, value)),
+        note: () => field.description,
+        cycle: tick ? undefined : (delta: number) => cycleField(controls, field, delta),
+        // 有界数值字段：enter 输入自定义值；其余可切换行 enter 向前循环。
+        run: tick
+          ? () => cycleField(controls, field, 1)
+          : boundedNumber(field, value)
+            ? () => void promptField(controls, field)
+            : undefined,
       })
+      if (field.group !== undefined) lastGroup = field.group
     }
     const actions = controls.actions ?? []
+    const actionWidth = Math.max(0, ...actions.map((action) => columnsOf(action.title))) + 4
     for (const [index, action] of actions.entries()) {
       lines.push({
         id: `action:${index}`,
         group: index === 0 ? "操作" : undefined,
         action: true,
+        actionWidth,
         title: action.title,
         value: () => "",
+        note: () => action.description,
         run: () => void runAction(controls, action),
       })
     }
@@ -868,23 +777,21 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   function goneLines(cardID: string): OptionLine[] {
     const state = providerState().get(cardID)
     return [
-      { id: "gone", info: true, warning: true, title: "该卡片的设置提供方已卸载（插件停用或换代）。", value: () => "" },
+      { id: "gone", info: true, warning: true, title: "插件未启用，无法保存设置。", value: () => "" },
       {
         id: "gone-draft",
         info: true,
-        title: state?.dirty
-          ? "本页有未保存草稿：提供方不在，无法保存；只能放弃后离开。"
-          : "没有未保存草稿，可以直接离开本页。",
+        title: state?.dirty ? "本页有未保存的修改，只能放弃后离开。" : "可以直接离开本页。",
         value: () => "",
       },
       {
         id: "gone-discard",
         action: true,
-        title: "放弃本页草稿",
+        title: "放弃本页修改",
         value: () => "",
         run: () => {
           discardPage(`control:${cardID}`)
-          toast("info", "已放弃本页草稿")
+          toast("info", "已放弃本页修改")
         },
       },
     ]
@@ -963,46 +870,56 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     return typeof value === "number" && (field.min !== undefined || field.max !== undefined)
   }
 
-  /** 自定义数值输入：范围内才接受；非法／越界明确报错并保持原值，绝不钳制。 */
+  /** 自定义数值输入：范围内才接受；非法／越界明确报错并保持原值。 */
   async function promptField(controls: CardControls, field: CardControlField): Promise<void> {
     if (blocked()) return
     const state = providerState().get(controls.id)
     if (!state?.draft) return
     const current = state.draft[field.key]
+    const kind = field.integer ? "整数" : "数值"
+    const range =
+      field.min !== undefined && field.max !== undefined
+        ? `${field.min}–${field.max}`
+        : field.min !== undefined
+          ? `不小于 ${field.min}`
+          : field.max !== undefined
+            ? `不大于 ${field.max}`
+            : undefined
     const started = generation
     let answer: string | undefined
     setConfirming(true)
     try {
       answer = await context.ui.dialog.prompt({
         title: field.title,
-        description: `输入 ${field.min ?? "-∞"} – ${field.max ?? "+∞"} 之间的${field.integer ? "整数" : "数值"}；取消保持原值`,
+        description: range ? `输入 ${range} 的${kind}` : `输入${kind}`,
         value: current === undefined ? "" : String(current),
       })
     } finally {
       setConfirming(false)
+      focusWindow()
     }
     if (started !== generation || providerByID(controls.id) !== controls) return
     if (answer === undefined) return
     const text = answer.trim()
     if (text.length === 0) {
-      toast("error", "没有输入值，已保持原值")
+      toast("error", "请输入一个数值")
       return
     }
     const value = Number(text)
     if (!Number.isFinite(value)) {
-      toast("error", `「${text}」不是有效数值，已保持原值`)
+      toast("error", "请输入数字")
       return
     }
     if (field.integer && !Number.isSafeInteger(value)) {
-      toast("error", "请输入安全范围内的整数，已保持原值")
+      toast("error", "请输入整数")
       return
     }
     if (field.min !== undefined && value < field.min) {
-      toast("error", `小于下限 ${field.min}，已保持原值（不自动钳制）`)
+      toast("error", `范围是 ${range ?? `不小于 ${field.min}`}`)
       return
     }
     if (field.max !== undefined && value > field.max) {
-      toast("error", `大于上限 ${field.max}，已保持原值（不自动钳制）`)
+      toast("error", `范围是 ${range ?? `不大于 ${field.max}`}`)
       return
     }
     const draft: CardControlValues = { ...state.draft, [field.key]: value }
@@ -1011,46 +928,46 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     setCardControlPreview(controls.id, dirty ? draft : undefined, previewOwner)
   }
 
-  async function saveProviderPage(id: string): Promise<boolean> {
+  async function saveProviderPage(id: string, notify = true): Promise<boolean> {
     const controls = providerByID(id)
     const state = providerState().get(id)
     if (!controls || !state?.draft || !state.baseline) {
-      toast("error", "这一页没有可保存的设置")
+      toast("error", "这一页没有可保存的修改")
       return false
     }
     const started = generation
     try {
       await controls.save(state.draft, state.baseline)
     } catch (error) {
-      toast("error", `保存失败：${errorText(error)}；草稿已保留`)
+      toast("error", `保存失败：${errorText(error)}`)
       return false
     }
     let confirmed: CardControlValues
     try {
       confirmed = await controls.read()
     } catch (error) {
-      toast("error", `已保存，但读回失败：${errorText(error)}；草稿已保留`)
+      toast("error", `保存失败：${errorText(error)}`)
       return false
     }
     // 窗口已换代或提供方已换代：这次回答不属于当前窗口，什么都不改。
     if (started !== generation || providerByID(id) !== controls) return false
     if (!sameCardControlValues(confirmed, state.draft)) {
       // 不暗中接受外部修改为新基线；保留原草稿，要求用户明确重新读取。
-      patchProvider(id, { status: "ready", dirty: true, error: "读回的值与草稿不一致" })
-      toast("error", "已保存，但读回的值与草稿不一致；草稿已保留，请检查后再保存")
+      patchProvider(id, { status: "ready", dirty: true, error: "保存后的值与修改不一致，请重试" })
+      toast("error", "保存后的值与修改不一致，请重试")
       return false
     }
     patchProvider(id, { status: "ready", baseline: confirmed, draft: { ...confirmed }, dirty: false, error: undefined })
     setCardControlPreview(id, undefined, previewOwner)
-    toast("success", "已保存")
+    if (notify) toast("success", "已保存")
     return true
   }
 
-  async function savePage(id: string): Promise<boolean> {
+  async function savePage(id: string, notify = true): Promise<boolean> {
     const current = pages().find((item) => item.id === id)
     if (!current) return false
     if (current.gone) {
-      toast("error", "该卡片的设置提供方已卸载，无法保存；请放弃草稿或重新启用插件")
+      toast("error", "插件未启用，无法保存设置")
       return false
     }
     setBusy(true)
@@ -1058,60 +975,60 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       if (current.kind === "arrangement") {
         const result = await host.saveCards(host.fullSettings(), baseline())
         if (!result.ok) {
-          toast("error", `${result.message ?? "保存失败"}；草稿已保留`)
+          toast("error", result.message ?? "保存失败")
           return false
         }
-        finishCardsSave(result)
+        finishCardsSave(result, notify)
         return true
       }
       if (current.kind === "layout" || current.kind === "colors") {
         const result = await host.saveAppearance(appearance(), baseline())
         if (!result.ok) {
-          toast("error", `${result.message ?? "保存失败"}；草稿已保留`)
+          toast("error", result.message ?? "保存失败")
           return false
         }
-        finishAppearanceSave(result)
+        finishAppearanceSave(result, notify)
         return true
       }
       if (current.kind === "shortcuts") {
         const result = await host.saveShortcuts(shortcuts(), baseline())
         if (!result.ok) {
-          toast("error", `${result.message ?? "保存失败"}；草稿已保留`)
+          toast("error", result.message ?? "保存失败")
           return false
         }
-        finishShortcutsSave(result)
+        finishShortcutsSave(result, notify)
         return true
       }
-      return await saveProviderPage(current.cardID ?? "")
+      return await saveProviderPage(current.cardID ?? "", notify)
     } finally {
       setBusy(false)
     }
   }
 
-  function finishCardsSave(result: SaveResult): void {
+  function finishCardsSave(result: SaveResult, notify = true): void {
     if (result.baseline) setBaseline(result.baseline)
     setCardsDirty(false)
-    toast("success", "已保存到 cli.json")
+    if (notify) toast("success", "已保存")
   }
 
-  function finishAppearanceSave(result: SaveResult): void {
+  function finishAppearanceSave(result: SaveResult, notify = true): void {
     if (result.baseline) {
       setBaseline(result.baseline)
       setAppearance(appearanceOf(result.baseline))
     }
     setAppearanceDirty(false)
     host.setAppearanceDraft(undefined)
-    toast("success", "已保存到 cli.json")
+    if (notify) toast("success", "已保存")
   }
 
   /** 快捷入口保存后：草稿回到新基线（含归一化后的空类别＝缺省显示）。 */
-  function finishShortcutsSave(result: SaveResult): void {
+  function finishShortcutsSave(result: SaveResult, notify = true): void {
     if (result.baseline) {
       setBaseline(result.baseline)
       setShortcuts(shortcutsOf(result.baseline) ?? {})
     }
     setShortcutsDirty(false)
-    toast("success", "已保存到 cli.json")
+    if (notify) toast("success", "已保存")
   }
 
   function discardPage(id: string): void {
@@ -1134,29 +1051,72 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     }
     const cardID = id.slice("control:".length)
     const state = providerState().get(cardID)
-    if (state?.baseline) patchProvider(cardID, { draft: { ...state.baseline }, dirty: false })
+    if (state) {
+      patchProvider(cardID, state.baseline
+        ? { draft: { ...state.baseline }, dirty: false }
+        : { draft: undefined, dirty: false, error: undefined })
+    }
     setCardControlPreview(cardID, undefined, previewOwner)
+  }
+
+  /** 保存所有可保存草稿；任何一处失败就停下，其余草稿保留。 */
+  async function saveAllPages(): Promise<boolean> {
+    if (busy()) return false
+    const started = generation
+    const units = dirtyUnits()
+    const saveable = units.filter((unit) => !unitGone(unit))
+    const gone = units.filter(unitGone)
+    if (saveable.length === 0) {
+      if (gone.length > 0) toast("warning", `${gone.length} 项设置已不可用，无法保存`)
+      else toast("info", "没有未保存的修改")
+      return true
+    }
+    for (const unit of saveable) {
+      if (started !== generation) return false
+      const ok = await savePage(unitPageID(unit), false)
+      if (!ok) return false
+    }
+    if (dirtyUnits().some((unit) => !unitGone(unit))) {
+      toast("error", "部分修改未保存")
+      return false
+    }
+    toast("success", gone.length > 0
+      ? `已保存可保存的修改；${gone.length} 项设置已不可用`
+      : "已保存全部修改")
+    return true
+  }
+
+  /** 放弃所有未保存草稿，恢复已保存值。 */
+  function discardAllPages(): void {
+    if (busy()) return
+    const units = dirtyUnits()
+    if (units.length === 0) return
+    discardUnits(units)
+    if (dirtyUnits().length > 0) {
+      toast("warning", "部分修改无法放弃")
+      return
+    }
+    toast("info", "已放弃全部修改")
   }
 
   type DirtyOutcome = "clean" | "saved" | "discarded" | "cancelled"
 
-  /** dirty 时问「保存／放弃／继续」；返回 cancelled 表示调用方中止当前动作。 */
-  async function resolveDirty(): Promise<DirtyOutcome> {
-    const current = currentPage()
-    if (!pageDirty(current.id)) return "clean"
-    // 同一时刻只允许一个待确认动作，避免并发对话框竞争草稿。
+  /** 当前页自己的 dirty 询问（r 重新读取当前页用）。 */
+  async function resolvePageDirty(id: string): Promise<DirtyOutcome> {
+    const current = pages().find((item) => item.id === id)
+    if (!current || !pageDirty(current.id)) return "clean"
     if (confirming()) return "cancelled"
     setConfirming(true)
     try {
       const options = current.gone
         ? [
-            { title: "放弃本页草稿", value: "discard", description: "提供方已卸载，无法保存" },
-            { title: "继续编辑", value: "cancel", description: "留在本页" },
+            { title: "放弃修改", value: "discard", description: "插件未启用，无法保存" },
+            { title: "继续编辑", value: "cancel" },
           ]
         : [
-            { title: "保存本页", value: "save", description: current.kind === "control" ? "交给卡片自己保存，然后读回确认" : "写入 cli.json" },
-            { title: "放弃本页修改", value: "discard", description: "恢复为已保存的值，不影响其他页" },
-            { title: "继续编辑", value: "cancel", description: "留在本页" },
+            { title: "保存", value: "save" },
+            { title: "放弃修改", value: "discard" },
+            { title: "继续编辑", value: "cancel" },
           ]
       const choice = await context.ui.dialog.select<string>({
         title: "未保存的修改",
@@ -1171,6 +1131,48 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
       return (await savePage(current.id)) ? "saved" : "cancelled"
     } finally {
       setConfirming(false)
+      focusWindow()
+    }
+  }
+
+  /** 整体 dirty 询问：一次处理所有页面的草稿，供关闭／导入／打开其他编辑器使用。 */
+  async function resolveDirty(): Promise<DirtyOutcome> {
+    const units = dirtyUnits()
+    if (units.length === 0) return "clean"
+    // 同一时刻只允许一个待确认动作，避免并发对话框竞争草稿。
+    if (confirming()) return "cancelled"
+    setConfirming(true)
+    try {
+      const titles = units.map(unitTitle)
+      const gone = units.filter(unitGone)
+      const options = gone.length > 0
+        ? [
+            { title: "保存其余修改", value: "save", description: `无法保存：${gone.map(unitTitle).join("、")}` },
+            { title: "放弃全部修改", value: "discard" },
+            { title: "继续编辑", value: "cancel" },
+          ]
+        : [
+            { title: "保存全部修改", value: "save" },
+            { title: "放弃全部修改", value: "discard" },
+            { title: "继续编辑", value: "cancel" },
+          ]
+      const choice = await context.ui.dialog.select<string>({
+        title: "未保存的修改",
+        placeholder: `共 ${units.length} 处：${titles.join("、")}`,
+        options,
+      })
+      if (choice === undefined || choice === "cancel") return "cancelled"
+      if (choice === "discard") {
+        discardAllPages()
+        return "discarded"
+      }
+      const saved = await saveAllPages()
+      if (!saved) return "cancelled"
+      if (gone.length > 0) discardUnits(gone)
+      return "saved"
+    } finally {
+      setConfirming(false)
+      focusWindow()
     }
   }
 
@@ -1178,13 +1180,38 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     setPage(nextID)
     setSelected("")
     const current = pages().find((item) => item.id === nextID)
-    if (current?.kind === "control" && current.cardID) await readProvider(current.cardID)
+    if (current?.kind !== "control" || !current.cardID) return
+    // 切页保留草稿：已经读过的提供方不再重读，否则会把未保存的 draft 覆盖成基线。
+    const state = providerState().get(current.cardID)
+    if (!state || state.status === "idle" || state.status === "error") await readProvider(current.cardID)
   }
 
   async function requestPage(nextID: string): Promise<void> {
+    // 草稿按页保留，切页不打断；离开窗口时才统一询问保存。
     if (blocked() || nextID === page()) return
-    if ((await resolveDirty()) === "cancelled") return
     await switchTo(nextID)
+  }
+
+  /** 顶栏分组：切到该组的第一页；单页分组直接进入内容。 */
+  async function requestGroup(group: PageGroup): Promise<void> {
+    const pages = groupPages(group)
+    const first = pages[0]
+    if (first === undefined) return
+    setZone("rail")
+    setSelected("")
+    await requestPage(first.id)
+    if (pages.length === 1) enterBody()
+  }
+
+  /** 从内容返回页面列表；单页分组没有列表，直接关闭。 */
+  function backToRail(): void {
+    if (groupPages(currentGroup()).length <= 1) void requestClose()
+    else setZone("rail")
+  }
+
+  function stepGroupID(delta: number): PageGroup {
+    const index = Math.max(0, PAGE_GROUPS.findIndex((item) => item.id === currentGroup()))
+    return PAGE_GROUPS[(index + delta + PAGE_GROUPS.length) % PAGE_GROUPS.length]!.id
   }
 
   async function requestClose(): Promise<void> {
@@ -1193,7 +1220,66 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     finishClose()
   }
 
-  function finishClose(): void {
+  /** 节点本身及所有祖先可见，且不在即将卸载的设置窗口里。 */
+  function visibleInTree(node: Renderable): boolean {
+    let current: Renderable | null = node
+    while (current) {
+      if (current.isDestroyed || !current.visible || current === windowBox) return false
+      current = current.parent
+    }
+    return true
+  }
+
+  /** 最后兜底：找提示框的 Textarea，排除 InputRenderable 与隐藏面板里的编辑器。 */
+  function findPromptEditor(): Renderable | undefined {
+    const stack: Renderable[] = [context.renderer.root]
+    while (stack.length > 0) {
+      const node = stack.pop()!
+      if (node.isDestroyed) continue
+      const textarea = node instanceof TextareaRenderable || node.constructor?.name === "TextareaRenderable"
+      const input = node instanceof InputRenderable || node.constructor?.name === "InputRenderable"
+      if (textarea && !input && visibleInTree(node)) return node
+      for (const child of node.getChildren()) stack.push(child)
+    }
+    return undefined
+  }
+
+  /**
+   * 关闭后把键盘还给打开前的编辑器。窗口卸载和命令面板收尾都可能晚一拍，
+   * 立即 focus 会被它们覆盖；旧目标已销毁时回退到当前编辑器。
+   */
+  function restoreFocus(): void {
+    const started = generation
+    const previous = focusBefore
+    focusBefore = null
+    const attempt = (remaining: number) => {
+      // 窗口已重新打开或已换代：不要把焦点抢回旧目标。
+      if (opened() || started !== generation) return
+      const target =
+        (previous && !previous.isDestroyed && visibleInTree(previous) ? previous : undefined) ??
+        context.renderer.currentFocusedEditor ??
+        findPromptEditor() ??
+        context.renderer.currentFocusedRenderable
+      // 不把焦点还给正在卸载的窗口本身；等下一拍再找提示框。
+      if (target && target !== windowBox && !target.isDestroyed) {
+        target.focus()
+        return
+      }
+      if (remaining > 0) setTimeout(() => attempt(remaining - 1), 50)
+    }
+    // 先让 setOpened(false) 的卸载与命令收尾跑完，再恢复焦点。
+    setTimeout(() => attempt(3), 50)
+  }
+
+  /** 对话框或就地动作结束后把键盘还给本窗口；窗口已关闭时什么都不做。 */
+  function focusWindow(): void {
+    setTimeout(() => {
+      if (!opened() || blocked() || !windowBox || windowBox.isDestroyed) return
+      windowBox.focus()
+    }, 50)
+  }
+
+  function finishClose(restore = true): void {
     // 窗口代号递增：任何在途 read/save 的回答都属于已关闭的窗口，一律作废。
     generation++
     host.previewArrangement(undefined)
@@ -1203,34 +1289,8 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     setAppearanceDirty(false)
     setShortcutsDirty(false)
     setOpened(false)
-    if (focusBefore && !focusBefore.isDestroyed) focusBefore.focus()
-    focusBefore = null
-  }
-
-  async function runImportAction(): Promise<void> {
-    if (blocked()) return
-    if ((await resolveDirty()) === "cancelled") return
-    const before = host.rawSettings()
-    setBusy(true)
-    try {
-      await host.runImport()
-    } catch (error) {
-      toast("error", `导入失败：${errorText(error)}`)
-    } finally {
-      setBusy(false)
-    }
-    const after = host.rawSettings()
-    // 只有真的写盘了才重建基线；导入被取消时不动其他页的草稿。
-    if (!sameSidebarCards(before, after)) {
-      host.previewArrangement(undefined)
-      setBaseline(after)
-      setAppearance(appearanceOf(after))
-      setCardsDirty(false)
-      setAppearanceDirty(false)
-      host.setAppearanceDraft(undefined)
-      setShortcuts(shortcutsOf(after) ?? {})
-      setShortcutsDirty(false)
-    }
+    if (restore) restoreFocus()
+    else focusBefore = null
   }
 
   async function rereadAction(): Promise<void> {
@@ -1252,32 +1312,34 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     setShortcutsDirty(false)
   }
 
-  /** 动作行（如额度原生设置）：先解决 dirty 并关闭本窗口，避免两个编辑器叠加。 */
-  async function runAction(controls: CardControls, action: { title: string; run(): void | Promise<void> }): Promise<void> {
+  /** 动作行：打开其他编辑器的动作先关窗；就地操作保持窗口并恢复焦点。 */
+  async function runAction(
+    controls: CardControls,
+    action: { title: string; description?: string; closeWindow?: boolean; run(): void | Promise<void> },
+  ): Promise<void> {
     if (blocked()) return
-    if ((await resolveDirty()) === "cancelled") return
-    finishClose()
+    if ((await resolveDirty()) === "cancelled") {
+      focusWindow()
+      return
+    }
+    if (action.closeWindow) {
+      finishClose(false)
+      try {
+        await action.run()
+      } catch (error) {
+        toast("error", `${action.title}失败：${errorText(error)}`)
+      }
+      return
+    }
+    setBusy(true)
     try {
       await action.run()
     } catch (error) {
       toast("error", `${action.title}失败：${errorText(error)}`)
+    } finally {
+      setBusy(false)
+      focusWindow()
     }
-  }
-
-  async function saveCurrentPage(): Promise<void> {
-    if (blocked()) return
-    const current = currentPage()
-    if (!pageDirty(current.id)) {
-      toast("info", "本页没有未保存的修改")
-      return
-    }
-    await savePage(current.id)
-  }
-
-  function discardCurrentPage(): void {
-    if (blocked() || !pageDirty(currentPage().id)) return
-    discardPage(currentPage().id)
-    toast("info", "已放弃本页修改")
   }
 
   async function rereadCurrentPage(): Promise<void> {
@@ -1285,14 +1347,16 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     const current = currentPage()
     if (current.kind === "control") {
       if (!current.cardID || current.gone) {
-        toast("info", "该卡片的设置提供方已卸载，无法重新读取")
+        toast("info", "插件未启用，无法重新读取")
         return
       }
-      if ((await resolveDirty()) === "cancelled") return
+      // 只重读这张卡的设置页，不影响其他页的草稿。
+      if ((await resolvePageDirty(current.id)) === "cancelled") return
       await readProvider(current.cardID)
       return
     }
-    // 排列／布局／颜色／快捷入口页：r 走宿主的重新读取（与页面上的「重新读取 cli.json」同一路径）。
+    // 排列／布局／颜色／快捷入口页：r 会重读整份 cli.json 并丢弃所有草稿，
+    // 所以这里必须用整体 dirty 询问，不能只处理当前页。
     if ((await resolveDirty()) === "cancelled") return
     await rereadAction()
   }
@@ -1302,7 +1366,7 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   async function open(): Promise<void> {
     const route = context.ui.router.current()
     if (route.type !== "session") {
-      toast("info", "请先打开会话：/sidebar-cards 会在消息框上方打开。")
+      toast("info", "请先打开会话：/sidebar_setting 会在消息框上方打开。")
       return
     }
     if (opened() || opening()) {
@@ -1312,7 +1376,9 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     setOpening(true)
     const started = ++generation
     try {
-      focusBefore = context.renderer.currentFocusedRenderable ?? null
+      // 命令从命令面板触发时，currentFocusedRenderable 可能是即将关闭的面板；
+      // 优先记住提示框编辑器，它才是关闭后应该拿回键盘的目标。
+      focusBefore = context.renderer.currentFocusedEditor ?? context.renderer.currentFocusedRenderable ?? null
       setOpened(true)
       setPage("arrangement")
       setZone("rail")
@@ -1335,8 +1401,11 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     } finally {
       setOpening(false)
     }
-    // 命令执行完消息框还握着键盘；等它稳定后再取回来。
-    setTimeout(() => windowBox?.focus(), 50)
+    // 命令执行完消息框还握着键盘；等它稳定后再取回来。已被关闭时不要再抢焦点。
+    setTimeout(() => {
+      if (!opened() || !windowBox || windowBox.isDestroyed) return
+      windowBox.focus()
+    }, 50)
   }
 
   function dispose(): void {
@@ -1359,46 +1428,36 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   function hint(): string {
     if (blocked()) return "处理中…"
     const kind = currentPage().kind
-    const keys =
-      zone() === "rail"
-        ? "↑↓ 页面 · enter 内容 · esc 关闭"
-        : kind === "arrangement"
-          ? "←→ 排序 · space 显隐 · s 保存 · tab 返回 · esc 返回"
-          : kind === "layout"
-            ? "←→ 切换 · enter 使用 · s 保存 · tab 返回 · esc 返回"
-            : kind === "colors"
-              ? "← 跟随 · → 输入 · s 保存 · tab 返回 · esc 返回"
-              : kind === "shortcuts"
-                ? "←→ 开关 · s 保存 · tab 返回 · esc 返回"
-                : "←→ 切换 · enter 输入 · s 保存 · tab 返回 · esc 返回"
-    const file = host.fileState()
-    const suffix = pageDirty(currentPage().id)
-      ? "未保存"
-      : file.writable
-        ? ""
-        : `cli.json 只读：${file.reason}`
-    return suffix ? `${keys}｜${suffix}` : keys
+    const dirty = dirtyUnits().length
+    const save = dirty > 0 ? " · s 保存" : ""
+    const canBack = zone() === "body" && groupPages(currentGroup()).length > 1
+    const tail = `${save} · tab 切换分组 · r 刷新 · esc ${canBack ? "返回" : "关闭"}`
+    if (zone() === "rail" && groupPages(currentGroup()).length > 1) return `↑↓ 页面 · → 进入${tail}`
+    if (kind === "arrangement") return `space 显隐 · ←→ 排序${tail}`
+    if (kind === "layout") return `←→ 调整${tail}`
+    if (kind === "colors") return `← 跟随主题 · → 输入颜色${tail}`
+    if (kind === "shortcuts") return `space 开关${tail}`
+    return `space/enter 使用 · ←→ 调整${tail}`
   }
 
   function bodyHeader(): string {
     const current = currentPage()
     if (current.kind === "arrangement") {
       const settings = host.fullSettings()
-      const unloaded = settings.order.filter((id) => !isLoaded(id)).length
-      const extra = unloaded > 0 ? `，${unloaded} 张未加载` : ""
-      return `${current.title} · 共 ${settings.order.length} 张，隐藏 ${settings.hidden.length} 张${extra}`
+      const hidden = settings.hidden.length
+      return `卡片 · ${settings.order.length} 张${hidden > 0 ? `，${hidden} 张隐藏` : ""}`
     }
-    if (current.kind === "layout") return `${current.title} · 整体与每卡覆盖`
-    if (current.kind === "colors") return `${current.title} · 整体与每卡覆盖`
-    if (current.kind === "shortcuts") return `${current.title} · 三类入口`
-    if (current.gone) return `${current.title} · 已卸载，不可保存`
-    const marker = current.marker === "hidden" ? "（已隐藏，仍可设置）" : current.marker === "unloaded" ? "（未加载，仍可设置）" : ""
-    return `${current.title} · 卡片设置${marker}`
+    if (current.gone) return `${current.title} · 插件未启用`
+    if (current.kind === "layout" || current.kind === "colors") return `${current.title} · 整体与单卡`
+    const marker =
+      current.marker === "hidden" ? " · 已隐藏" : current.marker === "unloaded" ? " · 未启用" : ""
+    return `${current.title}${marker}`
   }
 
   function statusHint(): string {
     if (blocked()) return "处理中…"
-    return pageDirty(currentPage().id) ? "● 未保存" : ""
+    const dirty = dirtyUnits().length
+    return dirty > 0 ? `● 未保存 ${dirty}` : ""
   }
 
   function Window(): JSX.Element {
@@ -1458,23 +1517,30 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
         { bind: "up", title: "上一行／上一个页面", group: KEYS, run: () => (zone() === "rail" ? void requestPage(stepPageID(-1)) : moveSelection(-1)) },
         { bind: "down", title: "下一行／下一个页面", group: KEYS, run: () => (zone() === "rail" ? void requestPage(stepPageID(1)) : moveSelection(1)) },
         { bind: "left", title: "上一个页面／上一个值", group: KEYS, run: () => (zone() === "rail" ? void requestPage(stepPageID(-1)) : useLine(-1)) },
-        { bind: "right", title: "下一个页面／下一个值", group: KEYS, run: () => (zone() === "rail" ? void requestPage(stepPageID(1)) : useLine(1)) },
-        { bind: "space", title: "使用该行", group: KEYS, run: () => (zone() === "body" ? useLine(0) : enterBody()) },
+        { bind: "right", title: "进入页面／下一个值", group: KEYS, run: () => (zone() === "rail" ? enterBody() : useLine(1)) },
+        { bind: "space", title: "使用该行／进入内容", group: KEYS, run: () => (zone() === "body" ? useLine(0) : enterBody()) },
         { bind: "return", title: "使用该行／进入内容", group: KEYS, run: () => (zone() === "body" ? useLine(0) : enterBody()) },
-        { bind: "tab", title: "进入内容／返回页面列表", group: KEYS, run: () => (zone() === "rail" ? enterBody() : setZone("rail")) },
-        { bind: "escape", title: "返回页面列表／关闭", group: KEYS, run: () => (zone() === "body" ? setZone("rail") : void requestClose()) },
+        { bind: "tab", title: "下一个分组", group: KEYS, run: () => void requestGroup(stepGroupID(1)) },
+        { bind: "shift+tab", title: "上一个分组", group: KEYS, run: () => void requestGroup(stepGroupID(-1)) },
+        { bind: "escape", title: "返回页面列表／关闭", group: KEYS, run: () => (zone() === "body" ? backToRail() : void requestClose()) },
         { bind: "pageup", title: "向上滚动一页", group: KEYS, run: () => scroll?.scrollBy(-(scroll.height || 1)) },
         { bind: "pagedown", title: "向下滚动一页", group: KEYS, run: () => scroll?.scrollBy(scroll.height || 1) },
-        { bind: "s", title: "保存本页", group: KEYS, run: () => void saveCurrentPage() },
+        { bind: "s", title: "保存全部修改", group: KEYS, run: () => void saveAllPages() },
         { bind: "r", title: "重新读取本页", group: KEYS, run: () => void rereadCurrentPage() },
       ],
     }))
 
     const narrow = () => width() < NARROW_WIDTH
-    const items = () => railItems()
-    /** 内容区实际可用宽：不设人为下限，交给行的收缩／堆叠处理。 */
-    /** 内容区实际可用宽：页面标签已移到顶部，内容占满整行。 */
-    const contentWidth = () => Math.max(6, width())
+    const pageItems = () => railItems()
+    const groupItems = () => PAGE_GROUPS.map((group) => ({ key: group.id, label: group.title }))
+    /** 固定用全部页面的最长标题，切换分组时左导航宽度不跳。 */
+    const railLabelWidth = () => Math.max(4, ...pages().map((item) => columnsOf(item.title)))
+    /** 只有一组多页时才显示左导航；单页分组直接占满内容区。 */
+    const showRail = () => !narrow() && groupPages(currentGroup()).length > 1
+    /** 内容区实际可用宽：左侧导航占几列，窄窗交给行自己收缩。 */
+    const contentWidth = () => Math.max(6, width() - (showRail() ? railRoomOfWidth(railLabelWidth()) : 0))
+    const primaryFg = () => theme().text.action.primary.focused ?? theme().text.base
+    const primaryBg = () => theme().background?.action?.primary?.focused ?? theme().text.action.primary.base
 
     return (
       <box
@@ -1494,10 +1560,14 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
               else keyboardWanted = false
             })
           })
-          // 重绘后新盒就位：原本持有键盘就把键盘拿回来。
-          if (keyboardWanted) {
+          // 重绘／切回会话后新盒就位：窗口仍开着且没有对话框占用键盘时，把键盘拿回来。
+          if (opened() && !blocked()) {
             setTimeout(() => {
-              if (keyboardWanted && windowBox === element) element.focus()
+              if (opened() && !blocked() && windowBox === element && !element.isDestroyed) element.focus()
+            }, 50)
+          } else if (keyboardWanted) {
+            setTimeout(() => {
+              if (keyboardWanted && !blocked() && windowBox === element && !element.isDestroyed) element.focus()
             }, 0)
           }
         }}
@@ -1505,7 +1575,11 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
         height={room() ?? DEFAULT_ROOM}
         border
         borderStyle="rounded"
-        borderColor={hasKeyboard() ? theme().text.action.primary.base : theme().text.muted}
+        borderColor={
+          hasKeyboard()
+            ? (theme().text.action.primary.selected ?? theme().text.action.primary.base)
+            : (theme().border?.base ?? theme().text.muted)
+        }
         paddingLeft={1}
         paddingRight={1}
         onMouseDown={() => {
@@ -1522,7 +1596,13 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
             <b>{TITLE}</b>
           </text>
           <text fg={theme().text.muted} wrapMode="none" selectable={false}>{"  "}</text>
-          <PageStrip items={items()} chosen={page()} theme={theme()} width={Math.max(10, width() - 16)} pick={(key) => void requestPage(key)} />
+          <PageStrip
+            items={groupItems()}
+            chosen={currentGroup()}
+            theme={theme()}
+            width={Math.max(10, width() - 16)}
+            pick={(key) => void requestGroup(key as PageGroup)}
+          />
           <box flexGrow={1} />
           <text fg={theme().text.feedback.warning.base} wrapMode="none" selectable={false}>
             {statusHint()}
@@ -1532,7 +1612,33 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
           </text>
         </box>
         <box flexDirection="row" flexGrow={1} flexBasis={0} minHeight={0} marginTop={1}>
+          <Show when={showRail()}>
+            <Rail
+              items={pageItems()}
+              chosen={page()}
+              theme={theme()}
+              labelWidth={railLabelWidth()}
+              pick={(key) => {
+                setZone("rail")
+                setSelected("")
+                void requestPage(key)
+              }}
+            />
+          </Show>
           <box flexDirection="column" flexGrow={1} flexBasis={0} minHeight={0} overflow="hidden">
+            <Show when={narrow()}>
+              <PageStrip
+                items={pageItems()}
+                chosen={page()}
+                theme={theme()}
+                width={Math.max(10, width())}
+                pick={(key) => {
+                  setZone("rail")
+                  setSelected("")
+                  void requestPage(key)
+                }}
+              />
+            </Show>
             <text fg={theme().text.muted} wrapMode="none" selectable={false}>
               {bodyHeader()}
             </text>
@@ -1563,17 +1669,27 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
         </box>
         <box flexDirection="column" marginTop={1} flexShrink={0}>
           <box flexDirection="row" flexWrap="wrap" gap={2}>
-            <text
-              fg={pageDirty(currentPage().id) && !blocked() ? (theme().text.action.primary.focused ?? theme().text.base) : theme().text.muted}
-              bg={pageDirty(currentPage().id) && !blocked() ? (theme().background?.action?.primary?.focused ?? theme().text.action.primary.base) : theme().background?.raised.high}
-              wrapMode="none"
-              selectable={false}
-              onMouseUp={() => void saveCurrentPage()}
+            <Show
+              when={anyDirty()}
+              fallback={
+                <text fg={primaryFg()} bg={primaryBg()} wrapMode="none" selectable={false} onMouseUp={() => void requestClose()}>
+                  {" 关闭 "}
+                </text>
+              }
             >
-              {" 保存本页 "}
-            </text>
-            <text fg={theme().text.base} bg={theme().background?.raised.high} wrapMode="none" selectable={false} onMouseUp={discardCurrentPage}>{" 重置本页 "}</text>
-            <text fg={theme().text.base} bg={theme().background?.raised.high} wrapMode="none" selectable={false} onMouseUp={() => void requestClose()}>{" 关闭 "}</text>
+              <text
+                fg={primaryFg()}
+                bg={primaryBg()}
+                wrapMode="none"
+                selectable={false}
+                onMouseUp={() => void saveAllPages()}
+              >
+                {" 保存全部 "}
+              </text>
+              <text fg={theme().text.base} bg={theme().background?.raised.high} wrapMode="none" selectable={false} onMouseUp={() => discardAllPages()}>
+                {" 放弃全部 "}
+              </text>
+            </Show>
           </box>
           <text fg={theme().text.muted} wrapMode="word" selectable={false}>
             {hint()}
@@ -1583,9 +1699,9 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
     )
   }
 
-  /** 页面列表里当前页的上／下一个页面 id。 */
+  /** 当前分组里当前页的上／下一个页面 id。 */
   function stepPageID(delta: number): string {
-    const list = pages()
+    const list = groupPages(currentGroup())
     const index = list.findIndex((item) => item.id === page())
     const base = index === -1 ? 0 : index
     return list[(base + delta + list.length) % list.length]!.id

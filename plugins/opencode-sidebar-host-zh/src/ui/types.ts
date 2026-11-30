@@ -1,5 +1,5 @@
 /**
- * 统一设置窗口（/sidebar-cards）与宿主之间的契约类型。
+ * 统一设置窗口（/sidebar_setting）与宿主之间的契约类型。
  *
  * 这里只有类型，不 import context、不做 IO：
  * - 设置形状直接用 `SidebarCardSettings`（host-settings 已含 bar/bars 全字段）；
@@ -11,12 +11,27 @@ import type { RGBA } from "@opentui/core"
 import type { SidebarAppearance, SidebarShortcuts } from "../presentation.ts"
 import type { RegisteredCard } from "../seam.ts"
 import type { SidebarCardSettings } from "../host-settings.ts"
+import type { OfficialMode, OfficialNativeState } from "../official.ts"
+
+/** 官方块来源面板读到的当前状态；由 cli.json 的 plugins 指令推导。 */
+export interface OfficialState {
+  readonly mode: OfficialMode
+  readonly native: OfficialNativeState
+  /** 原生已关但替代卡未加载的卡片 ID。 */
+  readonly missing: readonly string[]
+  /** 切到替代模式所需的、当前未加载的替代卡 ID。 */
+  readonly unavailable: readonly string[]
+  readonly readable: boolean
+  readonly writable: boolean
+  readonly reason: string
+}
 
 /** 主题色令牌：OpenCode 把自己的颜色值交给渲染器，宿主只透传、不解析。 */
 export type ThemeColor = string | RGBA
 
 /** 窗口读到的主题令牌（只用本仓库其他 TUI 已验证存在的角色）。 */
 export interface WindowTheme {
+  readonly border?: { readonly base: ThemeColor }
   readonly background?: {
     readonly raised: { readonly high: ThemeColor }
     readonly action?: { readonly primary?: { readonly focused?: ThemeColor } }
@@ -24,7 +39,7 @@ export interface WindowTheme {
   readonly text: {
     readonly base: ThemeColor
     readonly muted: ThemeColor
-    readonly action: { readonly primary: { readonly base: ThemeColor; readonly focused?: ThemeColor } }
+    readonly action: { readonly primary: { readonly base: ThemeColor; readonly focused?: ThemeColor; readonly selected?: ThemeColor } }
     readonly feedback: {
       readonly success: { readonly base: ThemeColor }
       readonly warning: { readonly base: ThemeColor }
@@ -33,23 +48,14 @@ export interface WindowTheme {
   }
 }
 
-/** cli.json 的写入面状态，供页脚与保存前检查。 */
-export interface ControlFileState {
-  readonly writable: boolean
-  readonly reason: string
-  readonly path: string
-  /** 文件里是否已有 sidebarCards（决定导入是否被拒绝）。 */
-  readonly configured: boolean
-  /** 环境变量是否覆盖了 CLI 配置（此时文件只读）。 */
-  readonly inline: boolean
-}
-
 /** 一次保存的结果。失败时 `message` 面向用户，草稿由调用方保留。 */
 export interface SaveResult {
   readonly ok: boolean
   readonly message?: string
   /** 保存成功后的新原始基线（写后确认读到的文件值）。 */
   readonly baseline?: SidebarCardSettings
+  /** 官方块切换成功后写后确认的原生状态。 */
+  readonly official?: OfficialNativeState
 }
 
 export interface ControlWindowHost {
@@ -72,9 +78,6 @@ export interface ControlWindowHost {
   savedAppearance(): SidebarAppearance
   /** 外观草稿发布：宿主 effect 消费；undefined = 回到已保存值。 */
   setAppearanceDraft(value: SidebarAppearance | undefined): void
-  /** 宿主既有导入流程（对话框预览确认后写 cli.json）。 */
-  runImport(): Promise<void>
   labelFor(id: string): string
   registrations(): readonly RegisteredCard[]
-  fileState(): ControlFileState
 }
