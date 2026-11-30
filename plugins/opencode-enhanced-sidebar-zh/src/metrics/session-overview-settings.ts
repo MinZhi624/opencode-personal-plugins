@@ -8,8 +8,8 @@ export const METRIC_SCOPES = ["session", "tree"] as const
 export type MetricScope = (typeof METRIC_SCOPES)[number]
 
 export const METRIC_SCOPE_TITLES: Record<MetricScope, string> = {
-  session: "本对话",
-  tree: "本对话+子代理",
+  session: "仅本对话",
+  tree: "含子代理",
 }
 
 /** 归一化后的展示设置。 */
@@ -30,13 +30,6 @@ export const DISPLAY_DEFAULTS: SessionOverviewDisplay = {
   showCache: true,
   showTps: true,
   scope: "tree",
-}
-
-/** 「精简显示」预设：隐藏缓存命中率与 TPS。 */
-export const PRESET_COMPACT: SessionOverviewDisplay = {
-  ...DISPLAY_DEFAULTS,
-  showCache: false,
-  showTps: false,
 }
 
 function boolOr(value: unknown, fallback: boolean): boolean {

@@ -22,7 +22,7 @@
 
 两张卡通过 `mz-opencode-sidebar-host-zh` 的注册接缝接入；宿主缺席时排队，绝不自绘侧栏。插件 id 为 `opencode-official-sidebar-zh`。
 
-在 `/sidebar_setting` 的官方页选择「原生」或「替换」：选择原生时显示 OpenCode 自带卡片，选择替换时显示本插件卡片。插件只读取会话与 MCP 数据，**从不写入 `cli.json`**；顺序、显隐与外观由宿主设置保存。
+原生或替代是安装级选择：`cli.json` 的 `plugins` 指令决定显示 OpenCode 自带卡片还是本插件卡片，`/sidebar_setting` 不再提供切换页。插件只读取会话与 MCP 数据，**从不写入 `cli.json`**；顺序、显隐与外观由宿主设置保存。
 
 ## 行为
 

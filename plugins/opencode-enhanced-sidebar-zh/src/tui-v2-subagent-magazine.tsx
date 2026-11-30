@@ -220,6 +220,8 @@ export function SubAgentPanel(props: {
   const doneCount = createMemo(() => taskEntries().filter((entry) => entry.status === "done" || entry.status === "cancelled").length)
   const runningCount = createMemo(() => taskEntries().filter((entry) => entry.status === "running").length)
   const cancellingCount = createMemo(() => taskEntries().filter((entry) => entry.status === "cancel_requested").length)
+  /** 标题里的“活跃”：运行中与取消中都算。 */
+  const activeCount = createMemo(() => runningCount() + cancellingCount())
   const errorCount = createMemo(() => taskEntries().filter((entry) => entry.status === "error").length)
   const statusText = (status: Status) => ({ running: "运行中", done: "已完成", cancel_requested: "取消中", cancelled: "已取消", error: "失败" })[status]
   const dot = (status: Status) => status === "error" ? "✕" : status === "running" || status === "cancel_requested" ? "●" : "✓"
@@ -450,12 +452,11 @@ export function SubAgentPanel(props: {
       <box flexDirection="row" flexWrap="wrap" gap={1} onMouseDown={() => void updateView((draft) => { draft.open = !draft.open })}>
         <text fg={titleColor()}>{view.open ? "▼" : "▶"}</text>
         <text fg={titleColor()}><b>子代理</b></text>
-        <Show when={doneCount() > 0 || runningCount() > 0 || cancellingCount() > 0 || errorCount() > 0}>
-          <Show when={doneCount() > 0}><text fg={theme.text.feedback.success.base}>✓{doneCount()}</text></Show>
-          <Show when={runningCount() > 0}><box flexDirection="row"><StatusGlyph status="running" color={warnColor()} /><text fg={warnColor()}>{runningCount()}</text></box></Show>
-          <Show when={cancellingCount() > 0}><text fg={warnColor()}>◌{cancellingCount()}</text></Show>
-          <Show when={errorCount() > 0}><text fg={theme.text.feedback.error.base}>✕{errorCount()}</text></Show>
+        <Show when={activeCount() > 0}>
+          <text fg={warnColor()}>（{activeCount()} 活跃）</text>
         </Show>
+        <Show when={doneCount() > 0}><text fg={theme.text.feedback.success.base}>✓{doneCount()}</text></Show>
+        <Show when={errorCount() > 0}><text fg={theme.text.feedback.error.base}>✕{errorCount()}</text></Show>
          <Show when={!view.open && summary && summary.descendantCount() > 0}>
           <text fg={mutedColor()}>{summaryTokensText()}</text>
            <text fg={mutedColor()}>{summaryCostText()}</text>
@@ -488,7 +489,10 @@ export function createSubagentController(
 ) {
     const [state, update] = context.storage.store<Persisted>(SUBAGENT_RECORDS_KEY, { initial: { version: 2, byParent: {} } })
     const tools = new Map<string, ToolInfo>()
+    /** 已调用、但还没有子会话 ID 的子代理工具：先记这里，拿到 childID 才落展示记录。 */
+    const pending = new Map<string, { parentID: string; id: string; agent: string; title: string; prompt: string; started: number }>()
     const key = (data: { assistantMessageID: string; id: string }) => `${data.assistantMessageID}\u0000${data.id}`
+    const pendingKey = (sessionID: string, id: string) => `${sessionID}\u0000${id}`
     const findEntry = (childID: string) => {
       for (const entries of Object.values(state.byParent)) {
         const entry = entries.find((item) => item.childID === childID)
@@ -506,22 +510,45 @@ export function createSubagentController(
         const input = event.data.input
         const agent = String(input.agent ?? input.subagent_type ?? input.category ?? "subagent")
         const prompt = String(input.prompt ?? "")
-        const title = String(input.description ?? prompt.replace(/\s+/g, " ").slice(0, 40) ?? agent)
+        const fallback = prompt.replace(/\s+/g, " ").slice(0, 40)
+        const title = String(input.description ?? (fallback || agent))
+        pending.set(pendingKey(event.data.sessionID, event.data.id), {
+          parentID: event.data.sessionID,
+          id: event.data.id,
+          agent,
+          title,
+          prompt,
+          started: event.created,
+        })
+        // progress 先到等极少见情况：已有记录只更新字段，不在这里新建。
         void update((draft) => {
           if (draft.clearedByParent?.[event.data.sessionID]?.includes(event.data.id)) return
-          const entries = draft.byParent[event.data.sessionID] ??= []
-          const existing = entries.find((item) => item.id === event.data.id)
+          const existing = draft.byParent[event.data.sessionID]?.find((item) => item.id === event.data.id)
           if (existing) Object.assign(existing, { agent, prompt, title, status: "running" as const })
-          else entries.push({ id: event.data.id, parentID: event.data.sessionID, agent, prompt, title, status: "running", started: event.created })
         })
       }),
       context.data.on("session.tool.progress", (event) => {
         const childID = typeof event.data.metadata.sessionID === "string" ? event.data.metadata.sessionID : undefined
         if (!childID) return
+        const entryKey = pendingKey(event.data.sessionID, event.data.id)
         void update((draft) => {
-          const entries = draft.byParent[event.data.sessionID] ?? []
-          const entry = entries.find((item) => item.id === event.data.id)
-          if (!entry) return
+          const entries = draft.byParent[event.data.sessionID] ??= []
+          let entry = entries.find((item) => item.id === event.data.id)
+          if (!entry) {
+            const placeholder = pending.get(entryKey)
+            if (!placeholder) return
+            entry = {
+              id: placeholder.id,
+              parentID: placeholder.parentID,
+              childID,
+              agent: placeholder.agent,
+              title: placeholder.title,
+              prompt: placeholder.prompt,
+              status: "running",
+              started: placeholder.started,
+            }
+            entries.push(entry)
+          }
           const previous = entries.find((item) => item.id !== entry.id && item.childID === childID)
           if (previous) {
             entry.started = Math.min(entry.started, previous.started)
@@ -533,25 +560,61 @@ export function createSubagentController(
       }),
       context.data.on("session.tool.success", (event) => {
         const childID = typeof event.data.metadata?.sessionID === "string" ? event.data.metadata.sessionID : undefined
+        const entryKey = pendingKey(event.data.sessionID, event.data.id)
+        const placeholder = pending.get(entryKey)
+        pending.delete(entryKey)
+        if (!childID) {
+          // 没有子会话：不是可跟踪的子代理任务，移除占位，避免把失败的调用画成运行中。
+          void update((draft) => {
+            const entries = draft.byParent[event.data.sessionID]
+            if (!entries) return
+            const index = entries.findIndex((item) => item.id === event.data.id && item.childID === undefined)
+            if (index !== -1) entries.splice(index, 1)
+          })
+          return
+        }
         void update((draft) => {
-          const entry = draft.byParent[event.data.sessionID]?.find((item) => item.id === event.data.id)
-          if (!entry) return
-          if (childID) {
-            const previous = draft.byParent[event.data.sessionID]?.find((item) => item.id !== entry.id && item.childID === childID)
-            if (previous) {
-              entry.started = Math.min(entry.started, previous.started)
-              draft.byParent[event.data.sessionID]!.splice(draft.byParent[event.data.sessionID]!.indexOf(previous), 1)
+          const entries = draft.byParent[event.data.sessionID] ??= []
+          let entry = entries.find((item) => item.id === event.data.id)
+          if (!entry) {
+            if (!placeholder) return
+            entry = {
+              id: placeholder.id,
+              parentID: placeholder.parentID,
+              childID,
+              agent: placeholder.agent,
+              title: placeholder.title,
+              prompt: placeholder.prompt,
+              status: "running",
+              started: placeholder.started,
             }
-            entry.childID = childID
+            entries.push(entry)
           }
-          if (!childID) { entry.status = "done"; entry.ended = event.created }
+          const previous = entries.find((item) => item.id !== entry.id && item.childID === childID)
+          if (previous) {
+            entry.started = Math.min(entry.started, previous.started)
+            entries.splice(entries.indexOf(previous), 1)
+          }
+          entry.childID = childID
         })
-        if (childID) runtime?.metrics.refresh(childID)
+        runtime?.metrics.refresh(childID)
       }),
       context.data.on("session.tool.failed", (event) => {
+        const entryKey = pendingKey(event.data.sessionID, event.data.id)
+        pending.delete(entryKey)
         void update((draft) => {
-          const entry = draft.byParent[event.data.sessionID]?.find((item) => item.id === event.data.id)
-          if (entry) { entry.status = "error"; entry.ended = event.created; entry.error = String(event.data.error?.message ?? "") }
+          const entries = draft.byParent[event.data.sessionID]
+          if (!entries) return
+          const entry = entries.find((item) => item.id === event.data.id)
+          if (!entry) return
+          // 失败前没拿到子会话 ID：这个调用没有真正产生可跟踪的子代理，删掉占位。
+          if (entry.childID === undefined) {
+            entries.splice(entries.indexOf(entry), 1)
+            return
+          }
+          entry.status = "error"
+          entry.ended = event.created
+          entry.error = String(event.data.error?.message ?? "")
         })
       }),
       ...(["session.execution.succeeded", "session.execution.interrupted", "session.execution.failed"] as const).map((eventName) => context.data.on(eventName, (event) => {
@@ -566,10 +629,22 @@ export function createSubagentController(
         runtime?.metrics.refresh(event.data.sessionID, { delayMs: 150 })
       })),
     ]
+    // 旧逻辑会在拿到子会话 ID 前就落一条 running 记录；这类记录无法继续跟踪，
+    // 也常来自被拒绝的 subagent 调用，启动时清掉，避免侧栏出现假的“运行中”。
+    void update((draft) => {
+      for (const [parentID, entries] of Object.entries(draft.byParent)) {
+        const kept = entries.filter((entry) => !(entry.status === "running" && entry.childID === undefined))
+        if (kept.length !== entries.length) draft.byParent[parentID] = kept
+      }
+    })
     return {
       state,
       update,
-      dispose: () => unsubs.forEach((unsubscribe) => unsubscribe()),
+      dispose: () => {
+        unsubs.forEach((unsubscribe) => unsubscribe())
+        pending.clear()
+        tools.clear()
+      },
     }
 }
 

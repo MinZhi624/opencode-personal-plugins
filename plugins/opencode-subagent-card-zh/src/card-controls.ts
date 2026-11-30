@@ -62,14 +62,15 @@ export function registerSubagentCardControls(context: Context): () => void {
     id: SUBAGENT_CARD_ID,
     title: "子代理管理",
     fields: [
-      { key: "sortOrder", title: "排序方式", choices: SORT_CHOICES, description: "列表顺序" },
-      { key: "maxEntries", title: "显示条数", choices: MAX_ENTRIES_CHOICES, min: 1, max: 50, integer: true, description: "最多显示条数" },
-      { key: "ttlDays", title: "保留期限", choices: TTL_CHOICES, description: "只清理已结束记录" },
+      { key: "sortOrder", title: "排序方式", choices: SORT_CHOICES, group: "展示" },
+      { key: "maxEntries", title: "显示条数", choices: MAX_ENTRIES_CHOICES, min: 1, max: 50, integer: true, group: "展示" },
+      { key: "ttlDays", title: "保留期限", choices: TTL_CHOICES, description: "只清理已结束记录", group: "展示" },
     ],
-    note: "展示设置按页保存；操作即时执行。",
+    note: "以上操作立即执行。",
     actions: [
       {
-        title: "标记完成（不取消任务）",
+        title: "标记完成",
+        description: "（不取消任务）",
         run: () => markSubagentRunningDone(context, activeSessionID(context)),
       },
       {

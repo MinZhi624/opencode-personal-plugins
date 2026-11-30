@@ -48,9 +48,8 @@ export function registerSkillCardControls(
     fields: [
       // choices 只是建议值：已有的其他合法取值（含更大的数）同样有效，min/max 才是边界。
       { key: "skillPanelMaxUsed", title: "最多显示", choices: MAX_USED_CHOICES, min: SKILL_PANEL_MAX_USED_MIN, max: SKILL_PANEL_MAX_USED_MAX, integer: true },
-      { key: "skillPanelDefaultOpen", title: "初始展开", choices: OPEN_CHOICES },
+      { key: "skillPanelDefaultOpen", title: "默认展开", choices: OPEN_CHOICES },
     ],
-    note: "保存在 cli.json；保存后生效。",
     async read(): Promise<CardControlValues> {
       // 文件优先：读到的就是保存后的权威值，失败（条目缺失／重复／环境变量覆盖）直接抛出。
       const options = await config.read()
@@ -61,7 +60,7 @@ export function registerSkillCardControls(
         // baseline 在 owner 的写入操作里对比 normalize(current)，不只比旧内存：
         // 别的窗口改过 cli.json 就拒绝，不静默覆盖。
         if (!sameCardControlValues(controlValues(readSkillPanelOptions(current)), baseline)) {
-          throw new Error("cli.json 的技能展示选项已被其他窗口修改，请重新读取后再保存")
+          throw new Error("技能设置已被其他窗口修改，请重新读取后再保存")
         }
         // 只写用户实际改动的字段：未改动的既有值（含没写进文件的隐式默认）原样保留，
         // 不批量归一化，也不把已有配置收窄成别范围。

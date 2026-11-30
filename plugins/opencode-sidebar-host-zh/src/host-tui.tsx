@@ -9,7 +9,7 @@ import { createOrAdoptSeam } from "./seam-registry.ts"
 import { createCliCardConfig, cliConfigError, inlineCliConfigActive, type CliCardConfigStatus } from "./cli-config.ts"
 import { createControlWindow } from "./control-window.tsx"
 import { appearanceOf } from "./ui/appearance.ts"
-import type { ControlFileState, ControlWindowHost, OfficialState, SaveResult } from "./ui/types.ts"
+import type { ControlWindowHost, OfficialState, SaveResult } from "./ui/types.ts"
 import { createSidebarAppearancePublisher, createSidebarShortcutsPublisher, shortcutVisible, useSidebarShortcuts, type SidebarAppearance, type SidebarShortcuts } from "./presentation.ts"
 import {
   OFFICIAL_SECTIONS,
@@ -18,7 +18,6 @@ import {
   officialModeOf,
   officialModeTitle,
   replacementVisible,
-  type OfficialNativeState,
 } from "./official.ts"
 import {
   HOST_SETTINGS_KEY,
@@ -85,7 +84,7 @@ export default Plugin.define({
     createEffect(() => {
       appearancePublisher.publish(appearanceDraft() ?? savedAppearance())
     })
-    // 快捷入口发布：跟随已保存设置（保存／重新读取／导入后自动刷新）；启动时也会发布一次。
+    // 快捷入口发布：跟随已保存设置（保存／重新读取后自动刷新）；启动时也会发布一次。
     createEffect(() => {
       shortcutsPublisher.publish(shortcutsOf(settings()) ?? {})
     })
@@ -161,7 +160,7 @@ export default Plugin.define({
     }
 
     function savedToast(message: string) {
-      if (!disposed) context.ui.toast.show({ title: "侧栏宿主", message: `${message}，已保存到 cli.json；若其他窗口未同步，请重启其 TUI。`, variant: "success", duration: 6000 })
+      if (!disposed) context.ui.toast.show({ title: "侧栏宿主", message: `${message}，已保存。`, variant: "success", duration: 6000 })
     }
 
     /** 写后确认读到的状态：一次性应用到四个信号，避免各写入路径各写一份。 */
@@ -259,35 +258,6 @@ export default Plugin.define({
       }
     }
 
-    /**
-     * 官方块来源切换：只向 plugins 末尾追加必要指令，不重写 sidebarCards。
-     * 原生插件由 TUI 的配置重载机制启停；本窗口只负责写文件与更新状态。
-     */
-    async function saveOfficialMode(mode: "adapter" | "native", baseline: OfficialNativeState): Promise<SaveResult> {
-      if (disposed) return { ok: false, message: "宿主已卸载" }
-      if (inlineCliConfigActive()) {
-        return { ok: false, message: "OPENCODE_CLI_CONFIG_CONTENT 已设置；文件写入已只读降级，请先移除环境变量覆盖" }
-      }
-      activeWrites++
-      try {
-        const outcome = await config.saveOfficialMode(mode, baseline)
-        applyWriteStatus(outcome.status)
-        setLastError("")
-        if (outcome.saved) writes++
-        return {
-          ok: true,
-          baseline: outcome.status.settings as SidebarCardSettings,
-          official: outcome.status.official.native,
-        }
-      } catch (error) {
-        failures++
-        setLastError(cliConfigError(error))
-        return { ok: false, message: cliConfigError(error) }
-      } finally {
-        activeWrites--
-      }
-    }
-
     /** 重新读取 cli.json 并应用；随后由调用方重建基线（预览一并回到已保存状态）。 */
     async function refreshFromDisk(): Promise<void> {
       await refreshStatus(true)
@@ -334,25 +304,25 @@ export default Plugin.define({
       const status = await refreshStatus()
       if (disposed) return
       if (status.hasSettings || configured()) {
-        await context.ui.dialog.alert({ title: "已有文件配置", message: "sidebarCards 已存在，文件优先；不会用旧存档覆盖。请直接编辑文件或管理卡片。" })
+        await context.ui.dialog.alert({ title: "已有配置", message: "当前侧栏配置已存在，无需迁移。" })
         return
       }
       if (!status.writable) { await writeFailure(new Error(status.reason)); return }
       const candidates = importCandidates()
       if (!candidates.length) {
-        await context.ui.dialog.alert({ title: "没有可导入设置", message: "未读到旧侧栏设置（插件存储可能隔离）。可在宿主 options 中提供 legacySettings 候选，或直接编辑 sidebarCards；未自动迁移或删除旧存档。" })
+        await context.ui.dialog.alert({ title: "没有可迁移的设置", message: "没有找到旧版侧栏排序。" })
         return
       }
-      const chosen = await context.ui.dialog.select<string>({ title: "选择导入来源", options: candidates.map((candidate, index) => ({ title: candidate.source, value: String(index) })) })
+      const chosen = await context.ui.dialog.select<string>({ title: "选择迁移来源", options: candidates.map((candidate, index) => ({ title: candidate.source, value: String(index) })) })
       const candidate = chosen === undefined ? undefined : candidates[Number(chosen)]
       if (!candidate) return
       const next = fullSettings(candidate.settings)
-      const accepted = await context.ui.dialog.confirm({ title: "导入已有侧栏设置到 cli.json", message: `来源：${candidate.source}\n顺序：${next.order.join(" → ")}\n隐藏：${next.hidden.join("、") || "（无）"}\n不会删除旧存档。` })
+      const accepted = await context.ui.dialog.confirm({ title: "迁移旧版侧栏排序", message: `来源：${candidate.source}\n顺序：${next.order.join(" → ")}\n隐藏：${next.hidden.join("、") || "（无）"}` })
       if (!accepted || disposed) return
       activeWrites++
       try {
         const outcome = await config.update((_current, hasSettings) => {
-          if (hasSettings) throw new Error("另一进程已添加 sidebarCards，已取消导入；文件配置优先")
+          if (hasSettings) throw new Error("配置已被其他窗口修改，已取消迁移")
           return { settings: next, result: "import", save: true }
         })
         if (disposed) return
@@ -410,7 +380,7 @@ export default Plugin.define({
         `写入成功 ${writes}｜失败 ${failures}｜进行中 ${activeWrites}`,
         `最近错误：${lastError() || "（无）"}`,
         `配置诊断：${issues().join("；") || "（无）"}`,
-        `导入：仅显式预览确认后写入；旧存档保留，不参与常规排序。`,
+        `旧版迁移：仅在当前没有配置时可用。`,
         `启动待接单：${drained.join(" ") || "（无）"}｜当前排队 ${pendingQueue(globalThis).length}`,
         ...handle.seam.diagnostics().slice(-8).map((entry) => `${entry.code}: ${entry.message}`),
       ].join("\n")
@@ -441,18 +411,8 @@ export default Plugin.define({
       saveShortcuts,
       savedAppearance,
       setAppearanceDraft,
-      runImport: importSettings,
       labelFor,
       registrations,
-      officialState,
-      saveOfficialMode,
-      fileState: (): ControlFileState => ({
-        writable: fileStatus()?.writable ?? false,
-        reason: fileStatus()?.reason ?? "尚未检查",
-        path: config.path,
-        configured: configured(),
-        inline: inlineCliConfigActive(),
-      }),
     } satisfies ControlWindowHost)
     const ControlSlot = controlWindow.Slot
     const disposeSlot = context.ui.slot({ append: "sidebar.content", render: (input) => <SidebarHost sessionID={input.sessionID} /> })
@@ -486,7 +446,7 @@ export default Plugin.define({
                 await act(id, action)
               },
             })),
-            { id: "sidebar-host-zh.import", title: "侧栏宿主：导入旧设置", group: "侧栏", ...hostDirectKeys("sidebar-host-import"), run: importSettings },
+            { id: "sidebar-host-zh.import", title: "侧栏宿主：迁移旧版排序", group: "侧栏", ...hostDirectKeys("sidebar-host-import"), run: importSettings },
             { id: "sidebar-host-zh.status", title: "侧栏宿主：状态与诊断", group: "侧栏", ...hostDirectKeys("sidebar-host-status"), run: async () => {
               await refreshStatus()
               if (!disposed) await context.ui.dialog.alert({ title: "侧栏宿主状态", message: statusText() })

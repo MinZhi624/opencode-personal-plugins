@@ -7,10 +7,12 @@
 
 export const SKILL_PANEL_MAX_USED_DEFAULT = 8
 
-/** 有效范围：0 是合法值（原有 slice(0, 0) 语义，表示不列项目），上界取安全整数。
- *  展示层迁移不收窄已有选项：读取时任何已有的非负安全整数都按原值生效。 */
+/** 新输入／界面范围：0 是合法值（原有 slice(0, 0) 语义，表示不列项目）。
+ *  已有的更大值仍按原值读取，避免展示层迁移静默改写旧配置。 */
 export const SKILL_PANEL_MAX_USED_MIN = 0
-export const SKILL_PANEL_MAX_USED_MAX = Number.MAX_SAFE_INTEGER
+export const SKILL_PANEL_MAX_USED_MAX = 50
+/** 读取兼容上界：旧配置里的任意非负安全整数都继续生效。 */
+const SKILL_PANEL_MAX_USED_READ_MAX = Number.MAX_SAFE_INTEGER
 
 export interface SkillPanelDisplayOptions {
   skillPanelMaxUsed: number
@@ -26,7 +28,7 @@ function parseCount(value: unknown): number | undefined {
 /** 读取沿用既有含义：已是非负安全整数就按原值生效，否则回退默认；不因接入统一窗口收窄取值。 */
 export function readMaxUsed(value: unknown): number {
   const parsed = parseCount(value)
-  return parsed !== undefined && parsed >= SKILL_PANEL_MAX_USED_MIN && parsed <= SKILL_PANEL_MAX_USED_MAX
+  return parsed !== undefined && parsed >= SKILL_PANEL_MAX_USED_MIN && parsed <= SKILL_PANEL_MAX_USED_READ_MAX
     ? parsed
     : SKILL_PANEL_MAX_USED_DEFAULT
 }
@@ -43,13 +45,13 @@ export function readSkillPanelOptions(options: Record<string, unknown> | undefin
   }
 }
 
-/** 新输入只接受 0 或安全整数范围内的正整数；非法值明确拒绝，不静默 clamp 成别的数。 */
+/** 新输入只接受 0–50 的整数；非法值明确拒绝，不静默 clamp 成别的数。 */
 export function writeMaxUsed(value: unknown): number {
   const parsed = typeof value === "number"
     ? value
     : typeof value === "string" && /^\s*\d+\s*$/.test(value) ? Number(value.trim()) : Number.NaN
   if (!Number.isInteger(parsed) || parsed < SKILL_PANEL_MAX_USED_MIN || parsed > SKILL_PANEL_MAX_USED_MAX) {
-    throw new Error("最多显示只能填 0 或正整数")
+    throw new Error("最多显示只能填 0–50 的整数")
   }
   return parsed
 }

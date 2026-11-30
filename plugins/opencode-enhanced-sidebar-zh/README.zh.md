@@ -8,4 +8,4 @@
 "./opencode-zh-bundle/plugins/opencode-sidebar-host-zh"
 ```
 
-迁移时从 `cli.json` 删除本插件条目，再启用宿主与需要的卡片；旧排序设置可通过 `/sidebar-host-import` 导入。旧聚合入口仍提供上下文、TPS、花费与子代理监控，但不再新增功能。
+迁移时从 `cli.json` 删除本插件条目，再启用宿主与需要的卡片；旧排序设置可通过 `/sidebar-host-import` 迁移。旧聚合入口仍提供上下文、TPS、花费与子代理监控，但不再新增功能。

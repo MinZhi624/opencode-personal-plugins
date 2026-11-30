@@ -28,7 +28,7 @@
 
 | 选项 | 默认 | 说明 |
 | --- | --- | --- |
-| `skillPanelMaxUsed` | `8` | 最多显示条数；`0` 表示不列项目 |
-| `skillPanelDefaultOpen` | `true` | 初始是否展开 |
+| `skillPanelMaxUsed` | `8` | 最多显示条数，新输入范围 `0–50`；`0` 表示不列项目。已有更大的值继续按原值读取 |
+| `skillPanelDefaultOpen` | `true` | 默认是否展开 |
 
 两项也可在 `/sidebar_setting` 的技能页调整，写回同一个条目。只扫描最近 10 页 × 200 条消息，超长会话只覆盖最近部分。

@@ -19,7 +19,7 @@
 | `mz-opencode-quota-zh` | 额度后台与 `/quota` 窗口 |
 | `mz-opencode-quota-card-zh` | 额度卡片 |
 | `mz-opencode-session-overview-zh` | 上下文／会话概览卡片 |
-| `mz-opencode-official-sidebar-zh` | 官方 MCP／待办替代卡片（官方页可切回原生） |
+| `mz-opencode-official-sidebar-zh` | 官方 MCP／待办替代卡片（安装时选择原生或替代） |
 | `mz-opencode-subagent-card-zh` | 子代理卡片 |
 | `mz-opencode-skill-panel` | 技能卡片 |
 
@@ -45,7 +45,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\install.ps1                   # 或 --all / --only workshop,sidebar
 ```
 
-侧栏组用同一列表勾选卡片：勾选任意卡片会自动带上宿主、额度后台与共享统计；`--cards none` 只装侧栏基础，省略时默认全部卡片。`--cards official` 安装官方 MCP／待办替代组，并在 `cli.json` 写入对应原生卡片禁用指令；之后可在 `/sidebar_setting` 官方页切回原生。非交互环境请显式使用 `--all`、`--only` 或 `--without`。
+侧栏组用同一列表勾选卡片：勾选任意卡片会自动带上宿主、额度后台与共享统计；`--cards none` 只装侧栏基础，省略时默认全部卡片。`--cards official` 安装官方 MCP／待办替代组，并在 `cli.json` 写入对应原生卡片禁用指令。之后需要切换回原生时，重新运行安装器或手动调整 `cli.json` 的 `plugins` 指令；`/sidebar_setting` 不再提供切换页。非交互环境请显式使用 `--all`、`--only` 或 `--without`。
 
 安装器只补缺失的配置条目与键，保留已有设置和注释，写前备份为 `.bak.<时间戳>`。升级自旧聚合侧栏时，需要手动删除 `cli.json` 中的旧聚合入口，不能与新宿主、卡片同时加载。
 

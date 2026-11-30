@@ -31,6 +31,7 @@ export type ThemeColor = string | RGBA
 
 /** 窗口读到的主题令牌（只用本仓库其他 TUI 已验证存在的角色）。 */
 export interface WindowTheme {
+  readonly border?: { readonly base: ThemeColor }
   readonly background?: {
     readonly raised: { readonly high: ThemeColor }
     readonly action?: { readonly primary?: { readonly focused?: ThemeColor } }
@@ -38,24 +39,13 @@ export interface WindowTheme {
   readonly text: {
     readonly base: ThemeColor
     readonly muted: ThemeColor
-    readonly action: { readonly primary: { readonly base: ThemeColor; readonly focused?: ThemeColor } }
+    readonly action: { readonly primary: { readonly base: ThemeColor; readonly focused?: ThemeColor; readonly selected?: ThemeColor } }
     readonly feedback: {
       readonly success: { readonly base: ThemeColor }
       readonly warning: { readonly base: ThemeColor }
       readonly error: { readonly base: ThemeColor }
     }
   }
-}
-
-/** cli.json 的写入面状态，供页脚与保存前检查。 */
-export interface ControlFileState {
-  readonly writable: boolean
-  readonly reason: string
-  readonly path: string
-  /** 文件里是否已有 sidebarCards（决定导入是否被拒绝）。 */
-  readonly configured: boolean
-  /** 环境变量是否覆盖了 CLI 配置（此时文件只读）。 */
-  readonly inline: boolean
 }
 
 /** 一次保存的结果。失败时 `message` 面向用户，草稿由调用方保留。 */
@@ -88,13 +78,6 @@ export interface ControlWindowHost {
   savedAppearance(): SidebarAppearance
   /** 外观草稿发布：宿主 effect 消费；undefined = 回到已保存值。 */
   setAppearanceDraft(value: SidebarAppearance | undefined): void
-  /** 宿主既有导入流程（对话框预览确认后写 cli.json）。 */
-  runImport(): Promise<void>
   labelFor(id: string): string
   registrations(): readonly RegisteredCard[]
-  fileState(): ControlFileState
-  /** 当前官方块来源（从 cli.json 的 plugins 指令推导）。 */
-  officialState(): OfficialState
-  /** 批量切换官方块来源；只写 plugins 指令，不动 sidebarCards。 */
-  saveOfficialMode(mode: Exclude<OfficialMode, "mixed">, baseline: OfficialNativeState): Promise<SaveResult>
 }

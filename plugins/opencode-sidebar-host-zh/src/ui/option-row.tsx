@@ -1,10 +1,8 @@
 /**
- * 设置行：标题 ‹ 值 ›（或 ▸ 动作）、行下注释／详情。
+ * 设置行：标题 ‹ 值 ›（或 ▸ 动作、[x] 开关）、行下注释／详情。
  *
- * 选中态用语义色（action.primary）；值的状态词用 feedback 语义色
- * （成功＝生效中、警告＝已隐藏、muted＝未加载）。窄窗下标题与值按
- * `lineColumns` 收缩；窄于 `STACK_WIDTH` 列时改成上下堆叠（标题一行、
- * 值一行），注释放不进行内就换到行下，缩进按实际可用宽钳制，绝不撑破边框。
+ * 选中态沿用 Quota 窗口：action.primary 的底色与文字色，列表行不加粗；
+ * 分组标题才加粗。布尔行在标题前显示 [x]／[ ]，不再占一列写“开/关”。
  */
 /** @jsxImportSource @opentui/solid */
 import { TextAttributes } from "@opentui/core"
@@ -23,8 +21,10 @@ export interface OptionLine {
   run?: () => void
   note?: () => string
   detail?: () => string
-  /** 动作行：整行按按钮显示，标题不再按值列宽度截断。 */
+  /** 动作行：整行按按钮显示。 */
   action?: boolean
+  /** 动作按钮的统一宽度（含左右空格）；同一组动作按最长标题算一次。 */
+  actionWidth?: number
   /** 标题上方的分组标题（只在该组第一行给出）。 */
   group?: string
   /** 纯信息行：不参与选择、不高亮。 */
@@ -32,9 +32,11 @@ export interface OptionLine {
   /** 信息行用警告色。 */
   warning?: boolean
   /** 值列的语义色。 */
-  tone?: "success" | "warning" | "muted"
+  tone?: "warning" | "muted"
   /** 值列宽度（默认自适应）。 */
   valueWidth?: number
+  /** 布尔行：标题前显示 [x]／[ ]；有 cycle 时同时保留左右箭头。 */
+  tick?: boolean
 }
 
 export function OptionRow(props: {
@@ -49,12 +51,16 @@ export function OptionRow(props: {
   use: () => void
 }): JSX.Element {
   const line = props.line
-  const fg = () => (props.active ? props.theme.text.action.primary.base : props.theme.text.base)
+  const accent = () => props.theme.text.action.primary.selected ?? props.theme.text.action.primary.base
+  const activeFg = () => props.theme.text.action.primary.focused ?? props.theme.text.action.primary.base
+  const fg = () => (props.active ? activeFg() : props.theme.text.base)
+  const rowBg = () =>
+    props.active ? (props.theme.background?.action?.primary?.focused ?? props.theme.background?.raised.high) : undefined
   const valueColor = () => {
-    if (props.active) return fg()
-    if (line.tone === "success") return props.theme.text.feedback.success.base
+    if (props.active) return activeFg()
     if (line.tone === "warning") return props.theme.text.feedback.warning.base
-    return props.theme.text.muted
+    if (line.tone === "muted") return props.theme.text.muted
+    return props.theme.text.base
   }
   const columns = () => lineColumns(props.width, line.valueWidth)
   const note = () => line.note?.() ?? ""
@@ -67,6 +73,26 @@ export function OptionRow(props: {
   const stack = () => props.width !== undefined && props.width < STACK_WIDTH
   /** 行下缩进：横向排时跟在值后，堆叠时只缩进一点；都按可用宽钳制。 */
   const indent = () => noteIndent(props.width, stack() ? 2 : 3 + columns().title + 3)
+
+  const groupHeading = () => (
+    <Show when={line.group}>
+      <box paddingTop={1}>
+        <text fg={accent()} attributes={TextAttributes.BOLD} wrapMode="none" selectable={false}>
+          {` ${line.group}`}
+        </text>
+      </box>
+    </Show>
+  )
+
+  const noteBelow = (left = indent()) => (
+    <Show when={note()}>
+      <box paddingLeft={left} width={props.width}>
+        <text fg={line.warning ? props.theme.text.feedback.warning.base : props.theme.text.muted} wrapMode="word" selectable={false}>
+          {note()}
+        </text>
+      </box>
+    </Show>
+  )
 
   if (line.info) {
     return (
@@ -82,45 +108,82 @@ export function OptionRow(props: {
     )
   }
 
-  if (line.action || (line.run !== undefined && line.cycle === undefined)) {
+  if (line.action) {
+    const width = line.actionWidth ?? columnsOf(line.title) + 4
+    const label = ` ${padEndDisplay(fit(line.title, Math.max(2, width - 2)), Math.max(2, width - 2))} `
     return (
       <>
-        <Show when={line.group}>
-          <box paddingTop={1}>
+        {groupHeading()}
+        <box
+          flexDirection="row"
+          paddingLeft={stack() ? 1 : 3}
+          paddingBottom={1}
+          flexShrink={1}
+        >
+          <box
+            id={`sidebar-cards.${line.id}`}
+            flexShrink={0}
+            onMouseDown={props.press}
+          >
             <text
-              fg={props.theme.text.action.primary.base}
-              attributes={TextAttributes.BOLD}
+              fg={props.active ? activeFg() : props.theme.text.base}
+              bg={props.active ? rowBg() : props.theme.background?.raised.high}
               wrapMode="none"
               selectable={false}
+              onMouseUp={props.use}
             >
-              {` ${line.group}`}
+              {label}
             </text>
           </box>
-        </Show>
+          <Show when={note()}>
+            <text fg={props.theme.text.muted} wrapMode="word" flexShrink={1} selectable={false}>
+              {`  ${note()}`}
+            </text>
+          </Show>
+        </box>
+      </>
+    )
+  }
+
+  if (line.tick !== undefined) {
+    return (
+      <>
+        {groupHeading()}
         <box
           id={`sidebar-cards.${line.id}`}
-          paddingLeft={stack() ? 1 : 3}
-          flexShrink={1}
+          flexDirection="row"
+          backgroundColor={rowBg()}
           onMouseDown={props.press}
-          onMouseUp={props.use}
         >
-          <text
-            fg={props.active ? props.theme.text.action.primary.base : props.theme.text.base}
-            bg={props.active ? props.theme.background?.raised.high : undefined}
-            attributes={props.active ? TextAttributes.BOLD : TextAttributes.NONE}
-            wrapMode="word"
-            selectable={false}
-          >
-            {`[ ${line.title} ]`}
+          <text fg={fg()} wrapMode="none" flexShrink={0} selectable={false} onMouseUp={props.use}>
+            {"   "}
+            <span style={{ fg: line.tick ? accent() : props.theme.text.muted }}>{line.tick ? "[x] " : "[ ] "}</span>
+            {padEndDisplay(fit(line.title, Math.max(4, columns().title - 4)), Math.max(4, columns().title - 4))}
           </text>
+          <Show when={line.cycle}>
+            <text fg={props.active ? fg() : accent()} wrapMode="none" flexShrink={0} selectable={false} onMouseUp={() => line.cycle?.(-1)}>
+              {"  ‹ "}
+            </text>
+          </Show>
+          <Show when={line.cycle || line.value()}>
+            <text fg={valueColor()} wrapMode="none" flexShrink={0} selectable={false} onMouseUp={props.use}>
+              {` ${line.value()}`}
+            </text>
+          </Show>
+          <Show when={line.cycle}>
+            <text fg={props.active ? fg() : accent()} wrapMode="none" flexShrink={0} selectable={false} onMouseUp={() => line.cycle?.(1)}>
+              {" ›"}
+            </text>
+          </Show>
         </box>
+        {noteBelow(3)}
       </>
     )
   }
 
   const arrow = (text: string, onUp: () => void) => (
     <text
-      fg={props.active ? fg() : props.theme.text.action.primary.base}
+      fg={props.active ? fg() : accent()}
       wrapMode="none"
       flexShrink={0}
       selectable={false}
@@ -132,19 +195,13 @@ export function OptionRow(props: {
 
   return (
     <>
-      <Show when={line.group}>
-        <box paddingTop={1}>
-          <text
-            fg={props.theme.text.action.primary.base}
-            attributes={TextAttributes.BOLD}
-            wrapMode="none"
-            selectable={false}
-          >
-            {` ${line.group}`}
-          </text>
-        </box>
-      </Show>
-      <box id={`sidebar-cards.${line.id}`} flexDirection="row" backgroundColor={props.active ? props.theme.background?.raised.high : undefined} onMouseDown={props.press}>
+      {groupHeading()}
+      <box
+        id={`sidebar-cards.${line.id}`}
+        flexDirection="row"
+        backgroundColor={rowBg()}
+        onMouseDown={props.press}
+      >
         <Show
           when={!stack()}
           fallback={
@@ -164,13 +221,13 @@ export function OptionRow(props: {
             </box>
           }
         >
-          <text fg={fg()} attributes={props.active ? TextAttributes.BOLD : TextAttributes.NONE} wrapMode="none" flexShrink={0} selectable={false}>
+          <text fg={fg()} wrapMode="none" flexShrink={0} selectable={false}>
             {`   ${padEndDisplay(fit(line.title, columns().title), columns().title)} `}
           </text>
           <Show when={line.cycle} fallback={<text fg={props.theme.text.muted} wrapMode="none" flexShrink={0} selectable={false}>{"  "}</text>}>
             {arrow("‹ ", () => line.cycle?.(-1))}
           </Show>
-          <text fg={valueColor()} attributes={props.active ? TextAttributes.BOLD : TextAttributes.NONE} wrapMode="none" flexShrink={0} selectable={false} onMouseUp={props.use}>
+          <text fg={valueColor()} wrapMode="none" flexShrink={0} selectable={false} onMouseUp={props.use}>
             {padEndDisplay(fit(line.value(), columns().value), columns().value)}
           </text>
           {arrow(line.run ? " ▸" : line.cycle ? " ›" : "  ", props.use)}

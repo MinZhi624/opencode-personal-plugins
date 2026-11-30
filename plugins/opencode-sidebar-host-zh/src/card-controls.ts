@@ -11,8 +11,10 @@ export interface CardControlField {
   min?: number
   max?: number
   integer?: boolean
-  /** 设置内说明（范围定义、口径边界等），随字段行显示。 */
+  /** 设置内说明（口径等），随字段行显示。 */
   description?: string
+  /** 这些字段所属的分组标题；同组连续字段只显示一次。 */
+  group?: string
 }
 /** 命名预设：一整套字段值；窗口只把它写进草稿，保存仍走 owner 的 save。 */
 export interface CardControlPreset {
@@ -27,7 +29,14 @@ export interface CardControls {
   read(): CardControlValues | Promise<CardControlValues>
   /** Must compare against the baseline inside the owner's existing write operation. */
   save(values: CardControlValues, baseline: CardControlValues): Promise<void>
-  actions?: readonly { title: string; run(): void | Promise<void> }[]
+  actions?: readonly {
+    title: string
+    /** 按钮后的短说明，例如“（不取消任务）”。 */
+    description?: string
+    /** 动作会打开另一个编辑器时先关闭本窗口；普通就地操作保持窗口。 */
+    closeWindow?: boolean
+    run(): void | Promise<void>
+  }[]
   note?: string
   presets?: readonly CardControlPreset[]
 }

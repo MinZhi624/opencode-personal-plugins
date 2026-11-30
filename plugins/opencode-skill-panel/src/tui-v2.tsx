@@ -166,7 +166,7 @@ export function SkillPanel(props: SkillPanelProps) {
     >
       <CardTitle open={open()} title="技能" color={titleColor()} toggle={() => setToggled((value) => !(value ?? defaultOpen()))}>
         <Show when={!open()}>
-          <text fg={mutedColor()}>（已加载 {used().length}）</text>
+          <text fg={mutedColor()}>（加载 {used().length}）</text>
         </Show>
       </CardTitle>
       <Show when={withDivider()}>
