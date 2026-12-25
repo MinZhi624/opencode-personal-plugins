@@ -25,6 +25,7 @@ await Promise.all([
   copy("plugins/opencode-session-data"),
   copy("plugins/opencode-sidebar-host-zh"),
   copy("plugins/opencode-session-overview-zh"),
+  copy("plugins/opencode-user-timeline-zh"),
   copy("plugins/opencode-official-sidebar-zh"),
   copy("plugins/opencode-subagent-card-zh"),
   copy("plugins/opencode-quota-card-zh"),
@@ -86,6 +87,14 @@ for (const path of staged) {
 // 缺任何一个都会让控制窗口在加载期报“模块缺失”；新额度卡片 adapter 与 skill-options 同理。
 const required = ["config/opencode.jsonc", "config/cli.json", "scripts/install-main.mjs", "scripts/install-groups.mjs", ".npmrc", "plugins/opencode-matt-workshop/index.ts", "plugins/opencode-matt-workshop/dist/src/index.js", "plugins/opencode-matt-workshop/tui.tsx", "plugins/opencode-matt-workshop/tui/entry.tsx", "plugins/opencode-matt-workshop/tui/preset-card.tsx", "plugins/opencode-matt-workshop/tui/preset-page.tsx", "plugins/opencode-matt-workshop/tui/rpc-client.ts", "plugins/opencode-matt-workshop/tui/web-server.ts", "plugins/opencode-matt-workshop/shared/rpc.ts", "plugins/opencode-matt-workshop/shared/presets.ts", "plugins/opencode-matt-workshop/web/index.html", "plugins/opencode-matt-workshop/web/app.js", "plugins/opencode-matt-workshop/web/styles.css", "plugins/opencode-matt-workshop/skill-manifest.json", "plugins/opencode-matt-workshop/skills/ask-matt/SKILL.md", "plugins/opencode-matt-workshop/skills/wizard/template.sh", "plugins/opencode-matt-workshop/licenses/MATT-POCOCK-SKILLS-LICENSE", "plugins/opencode-quota-zh/index.ts", "plugins/opencode-quota-zh/tui.ts", "plugins/opencode-quota-zh/package.json", "plugins/opencode-quota-zh/dist/index.js", "plugins/opencode-quota-zh/dist/tui-v2.tsx", "plugins/opencode-quota-zh/dist/quota-rpc.js", "plugins/opencode-quota-zh/dist/lib/quota-sidebar-cards.js", "plugins/opencode-quota-zh/dist/local-tui-bridge.js", "plugins/opencode-quota-zh/dist/v6/plugin.js", "plugins/opencode-quota-zh/dist/v6/rpc.js", "plugins/opencode-quota-zh/dist/v6/lib/modelsdev-pricing.js", "plugins/opencode-quota-zh/dist/v6/data/modelsdev-pricing.min.json", "plugins/opencode-quota-zh/dist/v6/core/usage.js", "plugins/opencode-quota-zh/dist/v6/tui/index.js", "plugins/opencode-quota-zh/dist/v6/tui/index.tsx", "plugins/opencode-session-data/src/metrics/quota-usage-rpc.ts", "plugins/opencode-session-data/tui.ts", "plugins/opencode-sidebar-host-zh/tui.ts", "plugins/opencode-sidebar-host-zh/src/presentation.ts", "plugins/opencode-sidebar-host-zh/src/card-controls.ts", "plugins/opencode-sidebar-host-zh/src/plugin-options.ts", "plugins/opencode-sidebar-host-zh/src/control-window.tsx", "plugins/opencode-sidebar-host-zh/src/ui/types.ts", "plugins/opencode-sidebar-host-zh/src/ui/text.ts", "plugins/opencode-sidebar-host-zh/src/ui/appearance.ts", "plugins/opencode-sidebar-host-zh/src/ui/rail.tsx", "plugins/opencode-sidebar-host-zh/src/ui/option-row.tsx", "plugins/opencode-session-overview-zh/tui.ts", "plugins/opencode-subagent-card-zh/tui.ts", "plugins/opencode-quota-card-zh/tui.ts", "plugins/opencode-quota-card-zh/src/native-quota-card.tsx", "plugins/opencode-skill-panel/tui.ts", "plugins/opencode-skill-panel/src/tui-v2.tsx", "plugins/opencode-skill-panel/src/skill-tracker.ts", "plugins/opencode-skill-panel/src/skill-options.ts"]
 required.push(
+  "plugins/opencode-user-timeline-zh/package.json",
+  "plugins/opencode-user-timeline-zh/LICENSE",
+  "plugins/opencode-user-timeline-zh/tui.ts",
+  "plugins/opencode-user-timeline-zh/src/tui.tsx",
+  "plugins/opencode-user-timeline-zh/src/card-controls.ts",
+  "plugins/opencode-user-timeline-zh/src/timeline-options.ts",
+  "plugins/opencode-user-timeline-zh/src/timeline-model.ts",
+  "plugins/opencode-user-timeline-zh/src/timeline-panel.tsx",
   "plugins/opencode-session-overview-zh/src/card-controls.ts",
   "plugins/opencode-subagent-card-zh/src/card-controls.ts",
   "plugins/opencode-skill-panel/src/card-controls.ts",
