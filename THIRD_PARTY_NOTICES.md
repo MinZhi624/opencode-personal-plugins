@@ -51,3 +51,11 @@
 
 - 本地 OpenCode 插件，使用用户自己的 OpenCode/Codex 登录凭证访问 ChatGPT 重置卡接口。
 - 本发布包不包含 access token、cookie、认证文件或账户数据。
+
+## opencode-billion-context
+
+- 上下文压缩能力来自 `billion-context`（<https://github.com/ranxianglei/billion-context>，MIT），
+  以 npm 依赖形式安装（版本由根 `package-lock.json` 锁定），不随发布目录打包；
+  其许可证文本位于安装后的 `node_modules/billion-context/`。
+- `plugins/opencode-billion-context/` 适配上游 OpenCode V2 入口，增加本地压缩授权检查、独立配置选择和版本固定的默认环境值，不含上游源码副本。
+- 本包改动：不修改上游压缩逻辑；新增 context 可选安装组与 compaction.auto 改写授权流程。

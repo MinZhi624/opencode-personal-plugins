@@ -127,13 +127,16 @@ const PLUGIN_ORDER = [
   "opencode-matt-workshop",
   "opencode-ssh-workshop",
   "gpt-reset-credits",
+  "opencode-billion-context",
 ]
 
 // cli.json 的卡片条目顺序沿用参考样例，与 sidebarCards.order 解耦。
 const SIDEBAR_CLI_ENTRY_ORDER = ["quota", "sessionOverview", "timeline", "official", "subagents", "skill"]
 
 // 配置生成顺序固定，保证全选组合与参考样例逐字节一致。
-const OPENCODE_ENTRY_ORDER = ["sidebar", "alone", "workshop", "ssh"]
+// extras 不再单独排序：workshop/ssh 的 agents 合并与 context 的 compaction
+// 都在 resolveSelection 的 extras 组装处按固定顺序推送。
+const OPENCODE_ENTRY_ORDER = ["sidebar", "alone", "workshop", "ssh", "context"]
 export const GROUPS = [
   {
     id: "workshop",
@@ -201,9 +204,29 @@ export const GROUPS = [
       "cli.json：opencode-ssh-workshop 条目（TUI /ssh-devices 入口）",
     ],
   },
+  {
+    id: "context",
+    title: "上下文压缩（billion-context）",
+    summary: "压缩逐次确认，窗口占用达到 90% 可免确认；需要 OpenCode 2.0.31+ 并关闭原生自动压缩",
+    requiresPython: false,
+    // 未达到权限接口的最低版本时，在关闭原生自动压缩前拒绝安装。
+    minOpenCode: ">=2.0.31",
+    plugins: ["opencode-billion-context"],
+    opencodeEntries: `    "./opencode-zh-bundle/plugins/opencode-billion-context"`,
+    // 原生自动压缩与上游压缩互斥；安装器在写入前就 compaction.auto 的改写
+    // 单独征得同意（交互确认或 --allow-compaction-change），拒绝则整个 context 组不装。
+    opencodeExtras: `  "compaction": { "auto": false }`,
+    cliEntries: "",
+  },
 ]
 
 export const GROUP_IDS = GROUPS.map((group) => group.id)
+
+// 显式可选组：不进入 --all / --without 的默认池，首次安装预选也不包含，
+// 只在交互勾选或 --only 显式点名时安装。这样既有的自动化安装行为
+//（--all / --without 及无状态首装默认全选）完全保持不变。
+export const OPT_IN_GROUPS = ["context"]
+export const DEFAULT_GROUPS = GROUP_IDS.filter((id) => !OPT_IN_GROUPS.includes(id))
 
 export function groupById(id) {
   return GROUPS.find((group) => group.id === id)
@@ -305,6 +328,7 @@ export function resolveSelection({ groups, cards = [] }) {
     extras.push(workshopExtras(groupSet.has("ssh") ? SSH_AGENT_DECLARATIONS : ""))
   }
   if (groupSet.has("alone")) extras.push(groupById("alone").opencodeExtras)
+  if (groupSet.has("context")) extras.push(groupById("context").opencodeExtras)
 
   return {
     groups: GROUPS.map((group) => group.id).filter((id) => groupSet.has(id)),

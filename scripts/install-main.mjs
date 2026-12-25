@@ -12,6 +12,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   GROUPS,
   GROUP_IDS,
+  DEFAULT_GROUPS,
+  OPT_IN_GROUPS,
   SIDEBAR_CARDS,
   SIDEBAR_CARD_IDS,
   groupById,
@@ -52,10 +54,11 @@ function usage() {
   console.log(`用法：bash install.sh [选项]（Windows：.\\install.ps1 [选项]）
 
   （无参数且在交互终端中运行）↑↓ 移动、空格勾选、Enter 确认、Esc/Ctrl+C 取消
-  --all                安装全部组与全部侧栏卡片（跳过提问）
-  --only <组,组>       只安装指定组
-  --without <组,组>    安装除指定组外的全部组
+  --all                安装全部默认组与全部侧栏卡片（跳过提问；显式可选组 context 不含在内）
+  --only <组,组>       只安装指定组（可用显式可选组 context）
+  --without <组,组>    安装除指定组外的全部默认组
   --cards <卡,卡>      指定侧栏卡片（会自动选中 sidebar）；默认全部，none 表示只装宿主
+  --allow-compaction-change  非交互安装 context 组时授权把 compaction.auto 改为 false
   --replace-config     备份已有 opencode/cli 配置后写入本次生成模板
   --render <目录>      仅把按选择生成的配置模板导出到目录，不安装
   -h, --help           显示帮助
@@ -70,17 +73,20 @@ ${SIDEBAR_CARDS.map((card) => `  ${card.id.padEnd(15)} ${card.title}`).join("\n"
 与共享会话统计一并安装，勾选上下文／子代理再自动补隐藏共享库；选中上下文概览或
 官方替代会写入对应的原生卡片禁用指令。普通组件版本检查只提示；显式选择 SSH 组
 要求 OpenCode 2.0.31+，--all／--without 隐式包含时版本不足会跳过 SSH 并继续其余组。
+context 组仅在显式选择时安装，不进入 --all / --without 默认池。需要关闭原生自动压缩
+（compaction.auto=false），交互时单独确认，非交互改写需 --allow-compaction-change。
 已有配置会自动合并：只补充缺失的插件条目与键，保留你已有的设置和注释；写前备份为
 .bak.<时间戳>。减少卡片或组时不会自动删除已有配置条目。`)
 }
 
 function parseArgs(argv) {
-  const opts = { only: null, without: null, cards: null, all: false, replaceConfig: false, help: false, render: null }
+  const opts = { only: null, without: null, cards: null, all: false, replaceConfig: false, allowCompactionChange: false, help: false, render: null }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const norm = arg.replace(/^--?/, "").toLowerCase()
     if (norm === "h" || norm === "help") opts.help = true
     else if (norm === "replace-config" || norm === "replaceconfig") opts.replaceConfig = true
+    else if (norm === "allow-compaction-change" || norm === "allowcompactionchange") opts.allowCompactionChange = true
     else if (norm === "all") opts.all = true
     else if (norm === "only" || norm === "without") {
       const value = argv[++i]
@@ -120,6 +126,92 @@ function canonicalCards(ids) {
   return SIDEBAR_CARD_IDS.filter((id) => ids.includes(id))
 }
 
+// 把 --all / --only / --without 解析成组列表。--all / --without 的默认池是
+// DEFAULT_GROUPS（不含显式可选组），保持既有自动化安装行为不变；
+// 显式可选组只能通过 --only 点名或交互勾选进入。
+function resolveGroupsFromOpts(opts) {
+  if (opts.all) return DEFAULT_GROUPS
+  if (opts.only) return canonical(opts.only)
+  for (const id of opts.without) {
+    if (OPT_IN_GROUPS.includes(id)) warn(`提示：${id} 组是显式可选组，本就不参与默认安装，无需 --without 排除。`)
+  }
+  return canonical(DEFAULT_GROUPS.filter((id) => !opts.without.includes(id)))
+}
+
+// context 组要求把 OpenCode 原生自动压缩关掉（compaction.auto=false），否则与
+// 上游压缩双重处理。这会改动既有配置行为，不能静默覆盖：
+// 仅当已有配置且当前值不是 false 时需要授权——交互模式逐次确认，
+// 非交互模式要求 --allow-compaction-change；拒绝返回 false（context 组不安装）。
+// 全新配置（无任何 opencode 配置文件）没有既有行为可覆盖，模板直接写入。
+async function confirmCompactionChange(opts) {
+  const candidates = [join(CONFIG_ROOT, "opencode.jsonc"), join(CONFIG_ROOT, "opencode.json")]
+  const target = candidates.find((path) => existsSync(path))
+  if (!target) return true
+  let needsChange = true
+  try {
+    // 与主流程的加载策略对齐：源码检出可能没有 node_modules，依次从
+    // 本地解析、目标 bundle、源码根尝试；都拿不到才保守地一律要求授权。
+    const mod = await import("jsonc-parser")
+      .catch(() => createRequire(join(BUNDLE_DIR, "package.json"))("jsonc-parser"))
+      .catch(() => createRequire(join(ROOT, "package.json"))("jsonc-parser"))
+    const parsed = mod.parse(readFileSync(target, "utf8"), undefined, { allowTrailingComma: true })
+    needsChange = parsed?.compaction?.auto !== false
+  } catch {
+    needsChange = true // 无法解析时保守处理，仍走授权
+  }
+  if (!needsChange) return true
+  const message = `上下文压缩组要求关闭 OpenCode 原生自动压缩：把 ${target} 的 compaction.auto 改为 false（写前备份），否则双重压缩会丢状态。`
+  if (opts.allowCompactionChange) return true
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    throw new UserError(`${message}\n非交互安装请显式传 --allow-compaction-change 授权改写，或先手动设 compaction.auto=false 再重试；不想改写就不要选择 context 组。`)
+  }
+  if (clack) {
+    const answer = await clack.confirm({ message: `${message}\n是否授权改写？（拒绝则不安装 context 组）` })
+    return answer === true
+  }
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    const answer = (await rl.question(`${message}\n是否授权改写？[y/N] `)).trim().toLowerCase()
+    return answer === "y" || answer === "yes"
+  } finally {
+    rl.close()
+  }
+}
+
+// 备份永不静默覆盖：同一目标在同一秒内的多次备份或既有备份都追加序号，
+// 保证“安装前的原始内容”这一份永远不被中间状态覆盖。
+function backupPath(target, stamp) {
+  const base = `${target}.bak.${stamp}`
+  if (!existsSync(base)) return base
+  for (let i = 1; ; i++) {
+    const candidate = `${base}.${i}`
+    if (!existsSync(candidate)) return candidate
+  }
+}
+
+// context 组要求把 compaction.auto 固定为 false。授权已在写入前完成，
+// 这里在内存中的最终文本上一次改到位，与插件条目同一次写入落盘，
+// 避免“插件已装、原生压缩仍开”的半完成状态。幂等：已是 false 时无变化。
+function forceCompactionOff(text) {
+  return applyMergeEdit(text, ["compaction", "auto"], false)
+}
+
+// 写后只读核验：context 组落盘的配置必须是 compaction.auto=false。
+function verifyCompactionDisabled(groups) {
+  if (!groups.includes("context")) return
+  const target = [join(CONFIG_ROOT, "opencode.jsonc"), join(CONFIG_ROOT, "opencode.json")].find((path) => existsSync(path))
+  if (!target) throw new UserError("上下文压缩需要关闭原生自动压缩，但未找到已写入的 OpenCode 配置。")
+  let effective
+  try {
+    effective = valueAt(readFileSync(target, "utf8"), ["compaction", "auto"])
+  } catch {
+    throw new UserError(`写入后核验失败：无法解析 ${target}。请手动确认 compaction.auto=false 后重启 OpenCode。`)
+  }
+  if (effective !== false) {
+    throw new UserError(`写入后核验失败：${target} 的 compaction.auto 不是 false。请手动改为 false 后重启 OpenCode。`)
+  }
+}
+
 async function loadClack() {
   try {
     clack = await import("@clack/prompts")
@@ -157,6 +249,7 @@ const palette = {
   boldCyan: "1;38;5;51",
   boldMagenta: "1;38;5;213",
   boldYellow: "1;38;5;221",
+  boldBlue: "1;38;5;39",
 }
 
 // 仿 ACE27 的启动图：高亮白色 3D 块字 + 灰色阴影 + 旁边的小猫。
@@ -226,6 +319,7 @@ const GROUP_LOOK = {
   sidebar: { icon: "▤", label: "侧栏", note: "含宿主依赖", color: "boldMagenta" },
   alone: { icon: "◇", label: "独立", note: "gpt-reset-credits", color: "boldYellow" },
   ssh: { icon: "⌁", label: "SSH", note: "依赖工作流", color: "boldCyan" },
+  context: { icon: "◆", label: "上下文压缩", note: "billion-context", color: "boldBlue" },
 }
 
 function buildRows() {
@@ -492,10 +586,10 @@ function warnOpenCodeVersion(ids, versionText) {
   }
 }
 
-// SSH 使用 permission.assert。显式选择时版本不足必须失败；--all/--without
+// SSH 和 context 使用 permission.assert。显式选择时版本不足必须失败；--all/--without
 // 只是隐式包含 SSH，跳过它即可，不能让版本门槛扩散到其他组件。
-function checkSshVersion(ids, versionText, explicit) {
-  if (!ids.includes("ssh")) return true
+function checkPermissionVersion(ids, versionText, explicit) {
+  if (!ids.includes("ssh") && !ids.includes("context")) return true
   const version = parseSemver(versionText)
   const minimum = parseSemver("2.0.31")
   const reason = !version
@@ -503,6 +597,7 @@ function checkSshVersion(ids, versionText, explicit) {
     : `OpenCode ${versionText} 过旧`
   const order = version ? compareSemver(version, minimum) : -1
   if (!version || order < 0 || (order === 0 && version.prerelease)) {
+    if (ids.includes("context")) throw new UserError(`${reason}；context 组需要 >=2.0.31，未关闭原生自动压缩。`)
     if (explicit) throw new UserError(`${reason}；SSH 组需要 >=2.0.31。`)
     warn(`提示：${reason}；SSH 需要 2.0.31+，已跳过 SSH，其余组继续。已有 ssh 配置条目保留，旧运行时会由插件启动门槛拒绝加载。`)
     return false
@@ -611,10 +706,13 @@ function mergeConfigText(text, templateText) {
   return merged.endsWith("\n") ? merged : `${merged}\n`
 }
 
-function installConfig({ label, template, preferred, candidates, replaceConfig, stamp }) {
+// transformText 在写入前对最终文本做最后一次内存改写（context 组用于把
+// compaction.auto 与插件条目在同一次写入中一起落盘）。
+function installConfig({ label, template, preferred, candidates, replaceConfig, stamp, transformText }) {
+  const finalTemplate = transformText ? transformText(template) : template
   const existing = candidates.filter((path) => existsSync(path))
   if (existing.length === 0) {
-    writeFileSync(preferred, template)
+    writeFileSync(preferred, finalTemplate)
     info(`已安装 ${label}：${preferred}`)
     return
   }
@@ -623,21 +721,22 @@ function installConfig({ label, template, preferred, candidates, replaceConfig, 
   }
   const target = existsSync(preferred) ? preferred : existing[0]
   const current = readFileSync(target, "utf8")
-  if (sameBytes(current, template)) {
+  if (sameBytes(current, finalTemplate)) {
     info(`${label} 已是本包模板：${target}`)
     return
   }
   if (replaceConfig) {
-    const backup = `${target}.bak.${stamp}`
-    cpSync(target, backup, { force: true })
+    const backup = backupPath(target, stamp)
+    cpSync(target, backup, { force: false })
     info(`已备份：${backup}`)
-    writeFileSync(target, template)
+    writeFileSync(target, finalTemplate)
     info(`已替换 ${label}：${target}`)
     return
   }
   let merged
   try {
     merged = mergeConfigText(current, template)
+    if (transformText) merged = transformText(merged)
   } catch (error) {
     throw new UserError(`合并 ${label} 失败（${target}）：${error.message}`)
   }
@@ -645,8 +744,8 @@ function installConfig({ label, template, preferred, candidates, replaceConfig, 
     info(`${label} 已包含本包条目：${target}`)
     return
   }
-  const backup = `${target}.bak.${stamp}`
-  cpSync(target, backup, { force: true })
+  const backup = backupPath(target, stamp)
+  cpSync(target, backup, { force: false })
   writeFileSync(target, merged)
   info(`已备份：${backup}`)
   info(`已合并 ${label}：${target}`)
@@ -743,16 +842,7 @@ async function main() {
     if (!opts.all && !opts.only && !opts.without && opts.cards === null) {
       throw new UserError("--render 需要搭配 --all / --only / --without，或直接用 --cards 指定侧栏卡片。")
     }
-    let groups
-    if (!opts.all && !opts.only && !opts.without) {
-      groups = canonical(["sidebar"])
-    } else {
-      groups = opts.all
-        ? GROUP_IDS
-        : opts.only
-          ? canonical(opts.only)
-          : canonical(GROUP_IDS.filter((id) => !opts.without.includes(id)))
-    }
+    let groups = opts.all || opts.only || opts.without ? resolveGroupsFromOpts(opts) : canonical(["sidebar"])
     if (opts.cards !== null && !groups.includes("sidebar")) groups = canonical([...groups, "sidebar"])
     if (!groups.length) throw new UserError("至少选择一组。")
     ensureGroupDependencies(groups)
@@ -781,11 +871,7 @@ async function main() {
   let groups
   let cards
   if (opts.all || opts.only || opts.without) {
-    groups = opts.all
-      ? GROUP_IDS
-      : opts.only
-        ? canonical(opts.only)
-        : canonical(GROUP_IDS.filter((id) => !opts.without.includes(id)))
+    groups = resolveGroupsFromOpts(opts)
     if (opts.cards !== null && !groups.includes("sidebar")) groups = canonical([...groups, "sidebar"])
     cards = opts.cards !== null ? canonicalCards(opts.cards) : groups.includes("sidebar") ? SIDEBAR_CARD_IDS : []
   } else if (opts.cards !== null && (!process.stdin.isTTY || !process.stdout.isTTY)) {
@@ -794,7 +880,9 @@ async function main() {
   } else if (!process.stdin.isTTY || !process.stdout.isTTY) {
     throw new UserError("未指定选择且不在交互终端中。请使用 --all 或 --only / --without（可配合 --cards）。")
   } else {
-    const previousGroups = previous?.groups?.length ? canonical(previous.groups) : GROUP_IDS
+    // 首次安装按默认组（不含显式可选组）＋全部卡片预选；旧版状态回放上次组，
+    // 上次明确没装卡片时尊重上次选择。
+    const previousGroups = previous?.groups?.length ? canonical(previous.groups) : DEFAULT_GROUPS
     // 首次安装与旧版状态都按“全部卡片”预选；上次明确没装卡片时尊重上次选择。
     const previousCards = previous?.groups
       ? previous.groups.includes("sidebar")
@@ -817,6 +905,16 @@ async function main() {
   if (!groups.length) throw new UserError("至少选择一组。")
   ensureGroupDependencies(groups)
 
+  // context 组的 compaction.auto 改写必须先取得授权；拒绝则整个组不安装。
+  if (groups.includes("context")) {
+    const allowed = await confirmCompactionChange(opts)
+    if (!allowed) {
+      groups = groups.filter((id) => id !== "context")
+      warn("已取消 context（上下文压缩）组：未改写 compaction.auto，也未安装该组插件。")
+      if (!groups.length) throw new UserError("未选择任何可安装的组，安装终止。")
+    }
+  }
+
   let selection = resolveSelection({ groups, cards })
   groups = selection.groups
   cards = selection.cards
@@ -829,7 +927,7 @@ async function main() {
   info(`OpenCode：${opencodeVersion || "未知版本"}`)
   const sshExplicit = Boolean(opts.only) || (!opts.all && !opts.without)
   let sshSkipped = false
-  if (!checkSshVersion(groups, opencodeVersion, sshExplicit)) {
+  if (!checkPermissionVersion(groups, opencodeVersion, sshExplicit)) {
     sshSkipped = true
     groups = canonical(groups.filter((id) => id !== "ssh"))
     selection = resolveSelection({ groups, cards })
@@ -879,6 +977,8 @@ async function main() {
   mkdirSync(STATE_DIR, { recursive: true })
   mkdirSync(CONFIG_ROOT, { recursive: true })
 
+  // context 组：授权已完成，compaction.auto=false 与插件条目在同一次写入落盘。
+  const transformText = groups.includes("context") ? forceCompactionOff : undefined
   installConfig({
     label: "OpenCode 配置",
     template: opencodeTemplate,
@@ -886,6 +986,7 @@ async function main() {
     candidates: [join(CONFIG_ROOT, "opencode.jsonc"), join(CONFIG_ROOT, "opencode.json")],
     replaceConfig: opts.replaceConfig,
     stamp,
+    transformText,
   })
   installConfig({
     label: "CLI 配置",
@@ -895,6 +996,19 @@ async function main() {
     replaceConfig: opts.replaceConfig,
     stamp,
   })
+  verifyCompactionDisabled(groups)
+  if (groups.includes("context")) {
+    const profile = join(CONFIG_ROOT, "billion-context-guarded.json")
+    // 不遮蔽已有上游配置（可能包含用户的 Provider 路由或更严格的策略）。
+    if (!existsSync(profile) && !process.env.BILI_CONFIG_FILE) {
+      if (existsSync(join(CONFIG_HOME, "billion-context", "billion-context.json"))) {
+        warn("已保留原有 billion-context 配置。若 requireNudge=true，手动压缩仍受限；独立配置见插件 README。")
+      } else {
+        const compress = { requireNudge: false, maxContextLimit: "90%", nudgeGrowthTokens: 1000000 }
+        writeFileSync(profile, JSON.stringify({ compress }, null, 2) + "\n", { flag: "wx", mode: 0o600 })
+      }
+    }
+  }
 
   writeFileSync(join(STATE_DIR, "template-opencode.jsonc"), opencodeTemplate)
   writeFileSync(join(STATE_DIR, "template-cli.json"), cliTemplate)
@@ -921,6 +1035,9 @@ async function main() {
     if (groups.includes("sidebar")) {
       clack.log.info("侧栏顺序与显隐以宿主条目的 sidebarCards 为准；安装器只补缺失条目，不重写已有设置。")
     }
+    if (groups.includes("context")) {
+      clack.log.info("上下文压缩已启用：原生自动压缩已关闭（compaction.auto=false）。停用本组与恢复步骤见 plugins/opencode-billion-context/README.md。")
+    }
     clack.log.success("配置已就绪")
     clack.outro("安装完成！启动 OpenCode 后受监视的插件和配置支持 v2 重载。")
   } else {
@@ -939,6 +1056,10 @@ async function main() {
     }
     if (groups.includes("sidebar")) {
       console.log("侧栏顺序与显隐以宿主条目的 sidebarCards 为准；安装器只补缺失条目，不重写已有设置。")
+    }
+    if (groups.includes("context")) {
+      console.log("上下文压缩已启用：原生自动压缩已关闭（compaction.auto=false）。")
+      console.log("停用本组与恢复步骤见 plugins/opencode-billion-context/README.md。")
     }
     console.log("配置已就绪。")
     console.log("安装完成！")

@@ -24,6 +24,7 @@
 | `mz-opencode-matt-workshop` | Server + TUI | Drafter、Foreman、Tinker、Workflow Skill 与模型预设（`/preset`、`/web-preset`） | [README.md](plugins/opencode-matt-workshop/README.md) |
 | `mz-gpt-reset-credits` | Server | ChatGPT 重置卡查询与确认兑换 | [README.md](plugins/gpt-reset-credits/README.md) |
 | `opencode-ssh-workshop` | Server + TUI | 七个 SSH 角色、远端文件与命令工具、设备档案和 `/ssh-devices` | [README.md](plugins/opencode-ssh-workshop/README.md) |
+| `opencode-billion-context` | Server | 上下文压缩适配（billion-context）：模型主导的增量压缩与恢复 | [README.md](plugins/opencode-billion-context/README.md) |
 
 ## 核心设计原则
 
@@ -54,6 +55,7 @@
 | opencode-plugins（`opencode-quota-extended`） | <https://github.com/arandevcode/opencode-plugins> | `opencode-quota-zh` 的额度卡片与 CLI 部分 |
 | Matt Pocock Skills | <https://github.com/mattpocock/skills> | Workshop 的 Workflow Skill 来源 |
 | opencode-ssh-session | <https://github.com/PedroKlein/opencode-ssh-session> | `opencode-ssh-workshop` 的 SSH 会话实现来源；固定 v0.3.0，新增 V2 适配层 |
+| billion-context | <https://github.com/ranxianglei/billion-context> | `opencode-billion-context` 的上下文压缩核心（npm 依赖，薄适配） |
 | models.dev | <https://models.dev/> | API 标价估算的公开价格目录 |
 
 模型价格来自 models.dev 的公开 API 单价。估算金额不是 Provider 实际账单，也不是 ChatGPT 订阅余额。
@@ -71,10 +73,11 @@ Linux / macOS / WSL：
 
 ```bash
 bash install.sh                 # ↑↓ 移动、空格勾选、Enter 确认（预选上次安装的组合）
-bash install.sh --all           # 安装全部组与全部侧栏卡片；SSH 在版本不足时自动跳过
+bash install.sh --all           # 安装全部组与全部侧栏卡片；SSH 在版本不足时自动跳过（不含显式可选的 context 组）
 bash install.sh --only workshop,sidebar
 bash install.sh --only workshop,ssh   # 工作流与 SSH 远程功能（2.0.31+）
 bash install.sh --only sidebar --cards official,skill   # 只装宿主与官方替代／技能卡片
+bash install.sh --only context --allow-compaction-change   # 上下文压缩（显式可选）
 ```
 
 Windows PowerShell：
@@ -92,6 +95,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 | `sidebar` | 宿主、额度后台、共享会话统计与六组可选卡片 | 侧栏与额度：一屏内分组勾选卡片 |
 | `alone` | `mz-gpt-reset-credits` | 独立插件；需要 Python 3.10+ |
 | `ssh` | `opencode-ssh-workshop` | SSH 远程工作：七个角色、设备管理与远端工具；依赖 `workshop` 组，显式选择要求 OpenCode 2.0.31+ |
+| `context` | `opencode-billion-context` | 上下文压缩（OpenCode 2.0.31+，不进 `--all` 默认池）；启用前需关闭原生自动压缩 |
 
 侧栏卡片与组件组在同一个彩色分组列表里选择：`↑↓` 移动、空格勾选、`Enter` 确认。勾选任意卡片会自动点亮「侧栏」并带上宿主 `mz-opencode-sidebar-host-zh`、额度后台 `mz-opencode-quota-zh` 与共享会话统计 `mz-opencode-session-data`；`sessionOverview` 与 `subagents` 另带隐藏共享库 `mz-opencode-enhanced-sidebar-zh`。取消「侧栏」会同时清空卡片。非交互安装用 `--cards official,skill` 指定（`--cards none` 只装侧栏基础），省略时默认全部卡片。
 
@@ -112,6 +116,21 @@ Set-ExecutionPolicy -Scope Process Bypass
 新宿主的跨插件 JSX 注册通过同一 TUI 进程内的自有版本化接合处实现，并非 OpenCode 官方保证的跨插件 API；按 OpenCode 2.0.18 验证，升级后如遇异常请查看各插件 README 或 `/sidebar-host-status` 诊断。接合处契约与迁移注意见 [`opencode-sidebar-host-zh`](plugins/opencode-sidebar-host-zh/README.md) 与 [`opencode-quota-card-zh`](plugins/opencode-quota-card-zh/README.md)。
 
 侧栏排列以全局 `cli.json` 中唯一宿主条目的 `options.sidebarCards` 为准：`order` 为稳定卡片 ID 数组（如 `sessionOverview`、`timeline`、`official.mcp`、`official.todo`、`quota`、`subagents`、`skill`），`hidden` 为隐藏 ID 数组。统一窗口与直接命令写回同一文件；失败时只读降级并给出手动片段，不另存排序。改过的文件属于用户自定义，重装默认保留，不会重置顺序。旧版排序可通过 `/sidebar-host-import` 显式迁移，不会覆盖已有文件设置。第三方接入见 [对接指南](plugins/opencode-sidebar-host-zh/INTEGRATION.md)，不提供任意插件自动适配。
+
+### 上下文压缩（context 组）
+
+`context` 组把 [billion-context](https://github.com/ranxianglei/billion-context) 的 V2 原生插件接进来：
+模型通过 `compress` / `decompress` / `search_context` / `acp_status`，把旧历史折叠为可检索、
+可恢复的分层摘要，长会话不必反复携带全部原文；请求经它自管理的仅本机代理转发到原 Provider。
+
+- **显式可选**：不进 `--all` / `--without` 默认池、首次安装预选不含；只在交互勾选或 `--only context` 时启用。共享依赖仍由根锁文件统一安装。
+- **手动优先**：OpenCode 2.0.31+ 下，每次压缩需确认；只有当前会话上报占用达到窗口的 90% 时可免确认。提醒不等于授权，搜索和恢复无需确认。已有上游配置的升级步骤见[插件说明](plugins/opencode-billion-context/README.md#压缩授权)。
+- **与原生自动压缩互斥**：启用要求 `compaction.auto=false`。交互安装单独询问后备份改写，
+  非交互需 `--allow-compaction-change`；拒绝则整个组不安装，不静默覆盖已有配置。
+- **不与 bili 代理／`bili plugin install opencode` 并用**：两套压缩同时运行会双重压缩。
+- **版本固定**：上游版本由 `package-lock.json` 锁定，运行期版本自检默认关闭；
+  升级随本包依赖更新进行。
+- 停用、恢复原生压缩与数据目录说明见 [插件说明](plugins/opencode-billion-context/README.md)。
 
 ### 统一展示控制窗口
 
@@ -194,6 +213,7 @@ Workshop（`workshop` 组）把上游 Matt Pocock Skills `v1.2.3` 的 25 个 Pro
 3. Token 报告为空时，先启动 OpenCode 生成 `opencode.db`，再运行一个有模型用量的会话。
 4. 各插件 README 与 `/sidebar-host-status` 提供当前配置和注册诊断。
 5. SSH 提示权限接口缺失时，确认运行时提供 `permission.assert`；SSH 要求 OpenCode 2.0.31+，不为 2.0.28 降级授权。其他已知问题见 [SSH 插件说明](plugins/opencode-ssh-workshop/README.md)。
+6. 压缩未生效或确认后仍被拒绝：检查[独立配置与压缩授权](plugins/opencode-billion-context/README.md#压缩授权)，不要同时启用原生自动压缩或第二套 bili 代理。
 
 ## 卸载
 
