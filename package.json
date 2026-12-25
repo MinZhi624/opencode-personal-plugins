@@ -10,6 +10,7 @@
     "@opentelemetry/api": "^1.9.1",
     "@opentui/core": "^0.5.17",
     "@opentui/solid": "^0.5.17",
+    "billion-context": "0.1.216",
     "comment-json": "^5.0.0",
     "jsonc-parser": "^3.3.1",
     "solid-js": "^1.9.12",
