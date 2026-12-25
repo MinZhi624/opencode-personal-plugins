@@ -385,18 +385,20 @@ export function createControlWindow(host: ControlWindowHost): ControlWindow {
   /** 进度条宽度由这些卡片自身消费；额度宽度归额度设置管理。 */
   const WIDTH_CARD_IDS: readonly string[] = ["sessionOverview"]
   /** 行内布局（缩进／附加行距／行名宽度／分隔线）由这些卡片消费。 */
-  const LAYOUT_CARD_IDS: readonly string[] = ["sessionOverview", "subagents", "skill"]
+  const LAYOUT_CARD_IDS: readonly string[] = ["sessionOverview", "timeline", "subagents", "skill"]
   /** 角色颜色由这些卡片消费；额度颜色归额度设置管理。 */
-  const COLOR_CARD_IDS: readonly string[] = ["sessionOverview", "subagents", "skill"]
+  const COLOR_CARD_IDS: readonly string[] = ["sessionOverview", "timeline", "subagents", "skill"]
   /** 各卡片实际消费的布局字段：卡片间距只作用于卡片之间，行名宽度只被子代理使用。 */
   const LAYOUT_FIELDS_BY_CARD: Readonly<Record<string, readonly SidebarLayoutNumberField[]>> = {
     sessionOverview: ["lineGap", "indent"],
+    timeline: [], // 时间线只消费分隔线，行数由卡片设置管理
     subagents: ["lineGap", "indent", "labelWidth"],
     skill: ["lineGap", "indent"],
   }
   /** 各卡片实际使用的颜色角色。 */
   const COLOR_ROLES_BY_CARD: Readonly<Record<string, readonly SidebarColorRole[]>> = {
     sessionOverview: ["title", "body", "muted", "divider", "bar", "warn"],
+    timeline: ["title", "body", "muted", "divider"],
     subagents: ["title", "body", "muted", "divider", "warn"],
     skill: ["title", "body", "muted", "divider"],
   }
